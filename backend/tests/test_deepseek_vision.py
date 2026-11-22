@@ -472,3 +472,43 @@ async def test_classify_heuristic_and_error_fallback_include_repair_plan(tmp_pat
             err_res = await classify_incident_image(image_path=img_path, description="")
     assert len(err_res["repair_steps"]) >= 3
     assert len(err_res["repair_materials"]) >= 2
+
+
+@pytest.mark.asyncio
+async def test_classify_api_retries_once_when_content_is_none(tmp_path: Path):
+    """Test retry recovery when an upstream router returns content=None on the first attempt."""
+    img_path = _create_synthetic_image(tmp_path / "retry_none.jpg")
+    none_resp = httpx.Response(
+        status_code=200,
+        json={"choices": [{"message": {"content": None, "reasoning": "thinking..."}}]},
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+    )
+    ok_resp = httpx.Response(
+        status_code=200,
+        json={
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps({
+                            "category_code": "FALLEN_TREE",
+                            "priority": "HIGH",
+                            "suggested_department_code": "CCX_DN",
+                            "summary_vi": "Cây xanh đổ ra đường",
+                            "hazard_warning": None,
+                            "confidence": 0.91,
+                        })
+                    }
+                }
+            ]
+        },
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+    )
+
+    with patch.object(settings, "DEEPSEEK_API_KEY", "sk-or-test"):
+        with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
+            mock_post.side_effect = [none_resp, ok_resp]
+            res = await classify_incident_image(image_path=img_path, description="")
+
+    assert mock_post.await_count == 2
+    assert res["category_code"] == "FALLEN_TREE"
+    assert res["confidence"] == 0.91

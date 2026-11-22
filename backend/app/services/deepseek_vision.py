@@ -57,6 +57,51 @@ def _default_repair_plan(category_code: str) -> tuple[list[str], list[str]]:
     return list(steps), list(mats)
 
 
+def _extract_json_object(content: str) -> dict[str, object]:
+    """Parse JSON object from LLM text, stripping markdown fences or surrounding prose."""
+    clean = content.strip()
+    if clean.startswith("```"):
+        lines = clean.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].startswith("```"):
+            lines = lines[:-1]
+        clean = "\n".join(lines).strip()
+    try:
+        parsed = json.loads(clean)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    start = clean.find("{")
+    end = clean.rfind("}")
+    if start != -1 and end > start:
+        parsed = json.loads(clean[start : end + 1])
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("No valid JSON object found in Vision API response")
+
+
+def _extract_message_text(raw_response: dict[str, object]) -> str:
+    """Safely extract non-empty text content from chat completion response."""
+    choices = raw_response.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    first = choices[0]
+    if not isinstance(first, dict):
+        return ""
+    msg = first.get("message")
+    if not isinstance(msg, dict):
+        return ""
+    content = msg.get("content")
+    if isinstance(content, str) and content.strip():
+        return content
+    reasoning = msg.get("reasoning")
+    if isinstance(reasoning, str) and "{" in reasoning:
+        return reasoning
+    return ""
+
+
 def _sanitize_str_list(raw: object, fallback: list[str], max_items: int = 6) -> list[str]:
     """Sanitize a list of strings returned by Vision AI, falling back if empty or invalid."""
     if not isinstance(raw, list):
@@ -589,22 +634,25 @@ async def classify_incident_image(
             "max_tokens": 800,
         }
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=5.0)) as client:
-            response = await client.post(api_url, headers=headers, json=payload)
-            response.raise_for_status()
-            raw_response = response.json()
+        async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=5.0)) as client:
+            content = ""
+            for attempt in range(2):
+                response = await client.post(api_url, headers=headers, json=payload)
+                response.raise_for_status()
+                raw_response = response.json()
+                content = _extract_message_text(raw_response)
+                if content:
+                    break
+                logger.warning(
+                    "Vision API returned empty content on attempt %d (model=%s).",
+                    attempt + 1,
+                    settings.DEEPSEEK_VISION_MODEL,
+                )
 
-        content = raw_response["choices"][0]["message"]["content"]
-        clean_content = content.strip()
-        if clean_content.startswith("```"):
-            lines = clean_content.splitlines()
-            if lines[0].startswith("```"):
-                lines = lines[1:]
-            if lines and lines[-1].startswith("```"):
-                lines = lines[:-1]
-            clean_content = "\n".join(lines).strip()
+        if not content:
+            raise ValueError("Vision API returned empty message content")
 
-        parsed = json.loads(clean_content)
+        parsed = _extract_json_object(content)
 
         category_code = parsed.get("category_code")
         if category_code not in valid_categories:
