@@ -140,7 +140,13 @@ const LOCAL_DANANG_STREETS: { lng: number; lat: number; street: string; ward: st
   { lng: 108.1845, lat: 16.0245, street: '210 Cách Mạng Tháng 8', ward: 'Khuê Trung', district: 'Cẩm Lệ' },
   { lng: 108.2125, lat: 16.0125, street: 'KĐT Hòa Xuân', ward: 'Hòa Xuân', district: 'Cẩm Lệ' },
   { lng: 108.2515, lat: 16.0345, street: '12 Trường Sa', ward: 'Khuê Mỹ', district: 'Ngũ Hành Sơn' },
+  { lng: 108.2442, lat: 16.0468, street: '88 Phan Tứ', ward: 'Mỹ An', district: 'Ngũ Hành Sơn' },
+  { lng: 108.2485, lat: 16.0545, street: '45 Nguyễn Văn Thoại', ward: 'Mỹ An', district: 'Ngũ Hành Sơn' },
   { lng: 108.2615, lat: 16.0045, street: '145 Lê Văn Hiến', ward: 'Hòa Hải', district: 'Ngũ Hành Sơn' },
+  { lng: 108.2518, lat: 15.9965, street: 'Đường Võ Chí Công', ward: 'Hòa Quý', district: 'Ngũ Hành Sơn' },
+  { lng: 108.2530, lat: 15.9755, street: 'Đường Nam Kỳ Khởi Nghĩa', ward: 'Hòa Quý', district: 'Ngũ Hành Sơn' },
+  { lng: 108.2585, lat: 15.9865, street: 'Đường Trần Đại Nghĩa', ward: 'Hòa Hải', district: 'Ngũ Hành Sơn' },
+  { lng: 108.2395, lat: 16.0025, street: 'Đường Mai Đăng Chơn', ward: 'Hòa Quý', district: 'Ngũ Hành Sơn' },
   { lng: 108.1525, lat: 16.0745, street: '301 Tôn Đức Thắng', ward: 'Hòa Minh', district: 'Liên Chiểu' },
   { lng: 108.1385, lat: 16.0925, street: '68 Nguyễn Lương Bằng', ward: 'Hòa Khánh Bắc', district: 'Liên Chiểu' },
   { lng: 108.0825, lat: 16.0155, street: 'Quốc lộ 14B', ward: 'Hòa Phong', district: 'Hòa Vang' },
@@ -159,7 +165,7 @@ export function fallbackStreetAddress(lng: number, lat: number, districtName: st
       best = item
     }
   }
-  return `${best.street}, ${best.ward}, ${districtName}`
+  return `Gần ${best.street}, ${best.ward}, ${districtName}`
 }
 
 export async function reverseGeocodeDaNang(
@@ -172,9 +178,11 @@ export async function reverseGeocodeDaNang(
     return { address: '', district: null, inside: false }
   }
   const fallback = fallbackStreetAddress(lng, lat, dist.name)
+
+  // 1. Primary: Nominatim OpenStreetMap (street, house number, landmark, ward)
   try {
     const ctrl = new AbortController()
-    const timer = window.setTimeout(() => ctrl.abort(), 3200)
+    const timer = window.setTimeout(() => ctrl.abort(), 5000)
     const res = await fetch(
       `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}&accept-language=vi&zoom=18`,
       { signal: ctrl.signal },
@@ -183,24 +191,82 @@ export async function reverseGeocodeDaNang(
     if (res.ok) {
       const data = (await res.json()) as {
         name?: string
+        display_name?: string
         address?: Record<string, string | undefined>
       }
       const a = data.address ?? {}
       const house = a.house_number ? `${a.house_number} ` : ''
-      const road = a.road || a.pedestrian || a.residential || data.name || ''
+      const road = a.road || a.pedestrian || a.residential || a.footway || a.path || ''
+      const place = a.amenity || a.building || a.shop || a.leisure || a.tourism || data.name || ''
       const ward = a.suburb || a.quarter || a.neighbourhood || a.village || a.town || ''
+      const streetPart = road ? `${house}${road}`.trim() : place.trim()
       const parts = [
-        road ? `${house}${road}`.trim() : '',
+        place && road && !road.includes(place) ? place.trim() : '',
+        streetPart,
         ward && !ward.includes(dist.name) ? ward : '',
         dist.name,
       ].filter(Boolean)
-      if (parts.length >= 2) {
-        return { address: parts.join(', '), district: dist.name, inside: true }
+      const deduped = parts.filter((p, idx) => parts.indexOf(p) === idx)
+      if (deduped.length >= 2) {
+        return { address: deduped.join(', '), district: dist.name, inside: true }
+      }
+      if (data.display_name) {
+        const shortDisplay = data.display_name
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s) => s && !/^\d{5}$/.test(s) && s !== 'Việt Nam' && s !== 'Thành phố Đà Nẵng')
+          .slice(0, 3)
+          .join(', ')
+        if (shortDisplay) {
+          return { address: shortDisplay, district: dist.name, inside: true }
+        }
+      }
+    }
+  } catch {
+    // Try secondary geocoder below
+  }
+
+  // 2. Secondary: Photon (Komoot OSM reverse geocoder, CORS-friendly)
+  try {
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => ctrl.abort(), 4500)
+    const res = await fetch(
+      `https://photon.komoot.io/reverse?lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}`,
+      { signal: ctrl.signal },
+    )
+    window.clearTimeout(timer)
+    if (res.ok) {
+      const data = (await res.json()) as {
+        features?: Array<{
+          properties?: {
+            name?: string
+            housenumber?: string
+            street?: string
+            locality?: string
+            district?: string
+          }
+        }>
+      }
+      const prop = data.features?.[0]?.properties
+      if (prop) {
+        const house = prop.housenumber ? `${prop.housenumber} ` : ''
+        const streetPart = prop.street ? `${house}${prop.street}`.trim() : (prop.name || '')
+        const parts = [
+          prop.name && prop.street && prop.name !== prop.street ? prop.name : '',
+          streetPart,
+          prop.locality && !prop.locality.includes(dist.name) ? prop.locality : '',
+          dist.name,
+        ].filter(Boolean)
+        const deduped = parts.filter((p, idx) => parts.indexOf(p) === idx)
+        if (deduped.length >= 1) {
+          return { address: deduped.join(', '), district: dist.name, inside: true }
+        }
       }
     }
   } catch {
     // Fallback to local street database
   }
+
   return { address: fallback, district: dist.name, inside: true }
 }
 

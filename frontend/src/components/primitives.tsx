@@ -234,25 +234,51 @@ export function Dropdown({ options, value, placeholder, onChange, pill, disabled
   pill?: boolean; disabled?: boolean; invalid?: boolean; className?: string
 }) {
   const [open, setOpen] = useState(false)
-  const [box, setBox] = useState({ left: 0, top: 0, width: 0 })
+  const [box, setBox] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number }>({
+    left: 0,
+    top: 0,
+    width: 0,
+    maxHeight: 280,
+  })
   const btn = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const toggle = () => {
     if (open) return setOpen(false)
     const r = btn.current!.getBoundingClientRect()
-    setBox({ left: r.left, top: r.bottom + 8, width: Math.max(r.width, 200) })
+    const spaceBelow = window.innerHeight - r.bottom - 16
+    const spaceAbove = r.top - 16
+    const width = Math.max(r.width, 200)
+    if (spaceBelow < 200 && spaceAbove > spaceBelow) {
+      setBox({
+        left: r.left,
+        bottom: window.innerHeight - r.top + 8,
+        width,
+        maxHeight: Math.min(280, Math.max(120, spaceAbove)),
+      })
+    } else {
+      setBox({
+        left: r.left,
+        top: r.bottom + 8,
+        width,
+        maxHeight: Math.min(280, Math.max(120, spaceBelow)),
+      })
+    }
     setOpen(true)
   }
   useEffect(() => {
     if (!open) return
     const close = () => setOpen(false)
+    const onScroll = (e: Event) => {
+      if (list.current && e.target instanceof Node && list.current.contains(e.target)) return
+      close()
+    }
     const down = (e: MouseEvent) => { if (!list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) close() }
     const key = (e: KeyboardEvent) => e.key === 'Escape' && close()
     document.addEventListener('mousedown', down)
     document.addEventListener('keydown', key)
     window.addEventListener('resize', close)
-    window.addEventListener('scroll', close, true)
-    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
+    window.addEventListener('scroll', onScroll, true)
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); window.removeEventListener('resize', close); window.removeEventListener('scroll', onScroll, true) }
   }, [open])
   const left = Math.min(box.left, window.innerWidth - box.width - 8)
   return (
@@ -264,15 +290,15 @@ export function Dropdown({ options, value, placeholder, onChange, pill, disabled
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={toggle}
-        className={cn('flex h-10 w-full items-center justify-between gap-2 bg-surface text-[14px] transition focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50', pill ? 'rounded-full pr-3 pl-4 font-semibold' : 'rounded-tile px-3', open && 'ring-2 ring-ink', invalid && 'ring-2 ring-urgent', className)}
+        className={cn('flex h-10 w-full items-center justify-between gap-2 bg-surface text-[14px] text-ink transition focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50', pill ? 'rounded-full pr-3 pl-4 font-semibold' : 'rounded-tile px-3', open && 'ring-2 ring-ink', invalid && 'ring-2 ring-urgent', className)}
       >
         <span className={cn('truncate', !value && 'text-muted')}>{value || placeholder}</span>
         <ChevronDown size={16} {...{ strokeWidth: 1.75 }} className={cn('shrink-0 text-muted transition', open && 'rotate-180')} />
       </button>
       {open && createPortal(
-        <div ref={list} role="listbox" style={{ left, top: box.top, width: box.width }} className="animate-rise fixed z-[100] max-h-[320px] overflow-y-auto rounded-tile bg-card p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.14)] ring-1 ring-black/5">
+        <div ref={list} role="listbox" style={{ left, top: box.top, bottom: box.bottom, width: box.width, maxHeight: box.maxHeight }} className="animate-rise fixed z-[100] overflow-y-auto rounded-tile bg-card p-1.5 text-ink shadow-[0_8px_32px_rgba(0,0,0,0.14)] ring-1 ring-black/5">
           {options.map((o) => (
-            <button key={o} role="option" aria-selected={o === value} onClick={() => { onChange(o); setOpen(false) }} className={cn('flex h-10 w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-[14px] transition hover:bg-surface', o === value ? 'font-semibold' : 'font-medium')}>
+            <button key={o} role="option" aria-selected={o === value} onClick={() => { onChange(o); setOpen(false) }} className={cn('flex h-10 w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-[14px] text-ink transition hover:bg-surface', o === value ? 'font-semibold' : 'font-medium')}>
               {o}{o === value && <Check size={16} {...{ strokeWidth: 1.75 }} />}
             </button>
           ))}

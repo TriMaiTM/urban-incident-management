@@ -317,7 +317,6 @@ export function EvidenceUploadCard({
       )}
       {state === 'done' && (
         <>
-          <span className="absolute bottom-3 left-3 inline-flex h-6 items-center gap-1 rounded-full bg-done px-3 text-[12px] font-semibold text-white shadow-card"><ShieldCheck size={12} {...ic} />NĐ13 Đã mờ</span>
           {onChoose ? (
             <button
               type="button"

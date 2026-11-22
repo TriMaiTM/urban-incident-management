@@ -112,11 +112,12 @@ function useMedia(q: string) {
   return m
 }
 
-function AiSuggestCard({ photo, type, level, address, onType, onLevel }: {
-  photo: Photo; type: string; level: (typeof LEVELS)[number]; address: string; onType: () => void; onLevel: () => void
+function AiSuggestCard({ photo, analyzing, type, level, address, hazard, aiError, onType, onLevel }: {
+  photo: Photo; analyzing: boolean; type: string; level: (typeof LEVELS)[number]; address: string; hazard: string | null; aiError: string | null; onType: () => void; onLevel: () => void
 }) {
   const TI = typeIcon[type]
   const chip = 'flex items-center gap-2 rounded-full bg-white/10 p-1 pr-3.5 text-[13px] font-semibold text-white transition hover:bg-white/20'
+  const showScanning = photo === 'scanning' || (photo === 'done' && analyzing)
   return (
     <section
       className="animate-rise relative shrink-0 overflow-hidden rounded-card p-3.5 text-white shadow-card transition hover:-translate-y-0.5 md:p-4"
@@ -133,18 +134,20 @@ function AiSuggestCard({ photo, type, level, address, onType, onLevel }: {
           <span className={chip}><IconChip icon={Users} size={32} />Đội thoát nước</span>
         </div>
       )}
-      {photo === 'scanning' && (
+      {showScanning && (
         <div className="flex flex-wrap gap-2">
           <Skeleton dark className="h-8 w-28 rounded-full" /><Skeleton dark className="h-8 w-20 rounded-full" /><Skeleton dark className="h-8 w-36 rounded-full" />
         </div>
       )}
-      {photo === 'done' && (
+      {photo === 'done' && !analyzing && (
         <div className="animate-rise space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <button onClick={onType} title="Đổi loại" className={chip}><IconChip icon={TI} tone="neutral" size={32} />{type}</button>
             <button onClick={onLevel} title="Đổi mức" className="transition active:scale-95"><StatusPill level={level.level} /></button>
             <span className={chip}><IconChip icon={Users} size={32} />Đội {unitOf[type]}</span>
           </div>
+          {hazard && <p className="text-[11px] leading-snug text-amber-300">Cảnh báo: {hazard}</p>}
+          {aiError && <p className="text-[11px] leading-snug text-amber-300">AI tạm gián đoạn ({aiError}) — bạn có thể bấm vào chip để chọn lại.</p>}
           <p className="flex items-center gap-1 truncate text-[12px] text-white/70"><Clock size={13} {...ic} />{level.hours} giờ · {address || 'Đang xác định địa chỉ…'}</p>
         </div>
       )}
@@ -193,8 +196,13 @@ export default function ReportScreen() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | undefined>(undefined)
   const [submitErr, setSubmitErr] = useState<string | null>(null)
+  const [aiAnalyzing, setAiAnalyzing] = useState(false)
+  const [aiHazard, setAiHazard] = useState<string | null>(null)
+  const [aiError, setAiError] = useState<string | null>(null)
   const camRef = useRef<HTMLInputElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const userEditedNoteRef = useRef(false)
+  const geocodeSeqRef = useRef(0)
 
   useEffect(() => {
     void ensureLiveZonesLoaded(true)
@@ -224,7 +232,7 @@ export default function ReportScreen() {
     return () => window.removeEventListener(ZONES_UPDATED_EVENT, onZonesChange)
   }, [pin])
 
-  const applyAiResult = (ai: { category_code: string; priority: string }) => {
+  const applyAiResult = (ai: { category_code: string; priority: string; summary_vi?: string; hazard_warning?: string | null }) => {
     const c = ai.category_code.toUpperCase()
     if (c.includes('FLOOD')) setType('Ngập úng')
     else if (c.includes('TREE')) setType('Cây đổ')
@@ -237,6 +245,11 @@ export default function ReportScreen() {
     else if (p === 'HIGH') setLevelLabel('Cao')
     else if (p === 'LOW') setLevelLabel('Thấp')
     else setLevelLabel('Trung bình')
+    setAiHazard(ai.hazard_warning?.trim() || null)
+    setAiError(null)
+    if (ai.summary_vi?.trim() && !userEditedNoteRef.current) {
+      setNote(ai.summary_vi.trim())
+    }
   }
 
   const applyPinAndGeocode = (nextPin: Pt) => {
@@ -244,13 +257,15 @@ export default function ReportScreen() {
     setDupHandled(false)
     const sync = resolveSyncAddress(nextPin)
     if (!sync.address) {
+      geocodeSeqRef.current += 1
       setIsOutside(true)
       setLiveAddress(null)
       setLiveDistrict(null)
       return
     }
+    const seq = ++geocodeSeqRef.current
     setIsOutside(false)
-    setLiveAddress(sync.address)
+    setLiveAddress('Đang xác định địa chỉ…')
     setLiveDistrict(sync.district)
     const [lng, lat] =
       nextPin.lng !== undefined && nextPin.lat !== undefined
@@ -258,6 +273,7 @@ export default function ReportScreen() {
         : xyToLngLat(nextPin.x, nextPin.y)
     reverseGeocodeDaNang(lng, lat)
       .then((geo) => {
+        if (seq !== geocodeSeqRef.current) return
         if (!geo.inside) {
           setIsOutside(true)
           setLiveAddress(null)
@@ -268,7 +284,10 @@ export default function ReportScreen() {
           setLiveDistrict(geo.district)
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (seq !== geocodeSeqRef.current) return
+        setLiveAddress(sync.address)
+      })
   }
 
   const startUpload = (file: File) => {
@@ -280,22 +299,39 @@ export default function ReportScreen() {
       return URL.createObjectURL(file)
     })
     setPhoto('scanning')
+    setAiAnalyzing(true)
+    setAiHazard(null)
+    setAiError(null)
+    if (!userEditedNoteRef.current) {
+      setNote('')
+    }
     setPin(null)
     setLiveAddress(null)
     setIsOutside(false)
     setDupHandled(false)
-    apiAnalyzeImage(file, note)
+    apiAnalyzeImage(file, userEditedNoteRef.current ? note : '')
       .then(applyAiResult)
-      .catch(() => {})
+      .catch((err) => {
+        setAiError(err instanceof Error ? err.message : 'Lỗi kết nối AI')
+      })
+      .finally(() => {
+        setAiAnalyzing(false)
+      })
   }
 
   useEffect(() => {
-    if (!selectedFile || photo !== 'done' || !note.trim()) return
+    if (!selectedFile || photo !== 'done' || !userEditedNoteRef.current || !note.trim()) return
     const t = setTimeout(() => {
+      setAiAnalyzing(true)
       apiAnalyzeImage(selectedFile, note)
         .then(applyAiResult)
-        .catch(() => {})
-    }, 450)
+        .catch((err) => {
+          setAiError(err instanceof Error ? err.message : 'Lỗi kết nối AI')
+        })
+        .finally(() => {
+          setAiAnalyzing(false)
+        })
+    }, 650)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note, selectedFile, photo])
@@ -406,11 +442,20 @@ export default function ReportScreen() {
       />
     </section>
   )
-  const aiCard = <AiSuggestCard photo={photo} type={type} level={lv} address={addr ?? ''} onType={cycleType} onLevel={cycleLevel} />
+  const aiCard = <AiSuggestCard photo={photo} analyzing={aiAnalyzing} type={type} level={lv} address={addr ?? ''} hazard={aiHazard} aiError={aiError} onType={cycleType} onLevel={cycleLevel} />
   const formCard = (
     <section className="animate-rise shrink-0 rounded-card bg-card p-4 shadow-card md:p-5" style={{ animationDelay: '120ms' }}>
       <div className="grid gap-3.5">
-        <InputField kind="textarea" height={68} placeholder="Mô tả hiện trường" onChange={setNote} value={note} />
+        <InputField
+          kind="textarea"
+          height={68}
+          placeholder="Mô tả hiện trường"
+          onChange={(val) => {
+            userEditedNoteRef.current = val.trim().length > 0
+            setNote(val)
+          }}
+          value={note}
+        />
         <InputField placeholder="Số điện thoại" value={phone} onChange={setPhone} error={phoneBad ? 'Số điện thoại chưa đúng' : undefined} />
         {submitErr && <p className="text-[12px] text-urgent">{submitErr}</p>}
         <Button variant="hero" size="lg" icon={Send} loading={sending} disabled={!ready} onClick={submit}>Gửi phản ánh</Button>
@@ -464,7 +509,7 @@ export default function ReportScreen() {
 
         {desktop ? (
           <div className="grid min-h-0 flex-1 grid-cols-12 gap-5">
-            <div className="col-span-4 flex min-h-0 flex-col gap-4">
+            <div className="col-span-4 flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 pb-2">
               {photoCard}
               {aiCard}
               {formCard}

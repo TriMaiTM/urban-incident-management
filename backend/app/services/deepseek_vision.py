@@ -52,13 +52,16 @@ DEFAULT_FALLBACK_PRIORITY = "NORMAL"
 DEFAULT_FALLBACK_DEPARTMENT = "UBND_HC"
 
 
-def encode_image_to_base64(image_path: Path | str) -> str:
+def encode_image_to_base64(image_path: Path | str, max_dimension: int = 1280) -> str:
     """Convert an image file to a base64 Data URI string.
 
     Supports Windows Unicode paths using numpy.fromfile.
+    Downscales oversized photos (longest side > max_dimension) to keep API payloads
+    fast and well below gateway limits while preserving the image format.
 
     Args:
         image_path: Path to the image file.
+        max_dimension: Maximum width or height in pixels before resizing.
 
     Returns:
         Data URI string: 'data:image/<mime_type>;base64,<encoded_data>'
@@ -75,16 +78,33 @@ def encode_image_to_base64(image_path: Path | str) -> str:
     if file_bytes.size == 0:
         raise ValueError(f"Image file is empty: {image_path}")
 
-    b64_str = base64.b64encode(file_bytes.tobytes()).decode("utf-8")
-
     ext = path_obj.suffix.lower()
     if ext == ".png":
         mime_type = "image/png"
+        encode_ext = ".png"
     elif ext == ".webp":
         mime_type = "image/webp"
+        encode_ext = ".webp"
     else:
         mime_type = "image/jpeg"
+        encode_ext = ".jpg"
 
+    raw_bytes = file_bytes.tobytes()
+    decoded = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+    if decoded is not None:
+        h, w = decoded.shape[:2]
+        longest = max(h, w)
+        if longest > max_dimension:
+            scale = max_dimension / float(longest)
+            new_w = max(1, int(round(w * scale)))
+            new_h = max(1, int(round(h * scale)))
+            resized = cv2.resize(decoded, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            encode_params = [int(cv2.IMWRITE_JPEG_QUALITY), 85] if encode_ext == ".jpg" else []
+            ok, encoded_buf = cv2.imencode(encode_ext, resized, encode_params)
+            if ok:
+                raw_bytes = encoded_buf.tobytes()
+
+    b64_str = base64.b64encode(raw_bytes).decode("utf-8")
     return f"data:{mime_type};base64,{b64_str}"
 
 
@@ -443,12 +463,26 @@ async def classify_incident_image(
         }
 
         system_prompt = (
-            "Bạn là trợ lý AI thẩm định và phân loại sự cố đô thị tại thành phố Đà Nẵng. "
-            "Hãy phân tích ảnh hiện trường và mô tả từ người dân để phân loại sự cố chính xác.\n\n"
+            "Bạn là chuyên gia AI thẩm định và điều phối sự cố hạ tầng đô thị tại TP. Đà Nẵng. "
+            "Hãy quan sát kỹ ảnh hiện trường kết hợp mô tả từ người dân để phân loại chính xác.\n\n"
             f"Danh mục sự cố hợp lệ (category_code): {', '.join(valid_categories)}\n"
             f"Mức độ ưu tiên hợp lệ (priority): {', '.join(VALID_PRIORITIES)}\n"
             f"Đơn vị tiếp nhận hợp lệ (suggested_department_code): {', '.join(valid_departments)}\n\n"
-            "BẮT BUỘC trả về định dạng JSON object với đúng các trường sau:\n"
+            "Quy tắc ánh xạ nghiệp vụ tại Đà Nẵng (ưu tiên chọn đúng đơn vị tương ứng nếu có trong danh sách hợp lệ):\n"
+            "- ROAD_DAMAGE (ổ gà, nứt vỡ, sụt lún, bong tróc mặt đường, nắp hố ga hỏng/mất) -> SGTVT_DN\n"
+            "- FLOODING (ngập úng mặt đường, nghẹt/trào cống thoát nước) -> CTN_DN\n"
+            "- FALLEN_TREE (cây xanh ngã đổ, cành lớn gãy chắn đường/vỉa hè) -> CCX_DN\n"
+            "- GARBAGE (rác thải tồn đọng, bãi rác tự phát, xà bần) -> CMT_DN\n"
+            "- STREETLIGHT (đèn đường tắt/hỏng, trụ đèn nghiêng, chập điện chiếu sáng) -> CCS_DN\n"
+            "- OTHER (sự cố khác ngoài 5 nhóm trên, hoặc ảnh mờ/không phải sự cố đô thị) -> UBND_HC hoặc UBND_TK\n\n"
+            "Tiêu chí chọn priority:\n"
+            "- EMERGENCY: Nguy cơ tai nạn/mất an toàn tức thì (hố sụt sâu, ngập sâu cản trở xe, cây lớn đổ chắn ngang đường, trụ đèn gãy/dây điện đứt).\n"
+            "- HIGH: Cản trở giao thông rõ rệt hoặc hư hại nặng cần xử lý trong ngày.\n"
+            "- NORMAL: Sự cố thông thường cần xử lý theo SLA chuẩn.\n"
+            "- LOW: Mức độ nhẹ, ít ảnh hưởng an toàn tức thì hoặc ảnh không rõ sự cố.\n\n"
+            "Lưu ý: `summary_vi` mô tả ngắn gọn (1-2 câu tiếng Việt) đúng những gì quan sát được trong ảnh; "
+            "nếu ảnh không phải sự cố đô thị hoặc quá mờ, chọn category_code='OTHER', priority='LOW', confidence <= 0.5.\n\n"
+            "BẮT BUỘC chỉ trả về JSON object hợp lệ với đúng 6 trường sau:\n"
             "{\n"
             '  "category_code": "<mã danh mục từ danh sách hợp lệ>",\n'
             '  "priority": "<mức độ ưu tiên từ danh sách hợp lệ>",\n'
@@ -547,6 +581,24 @@ async def classify_incident_image(
             summary_vi=summary_vi,
             hazard_warning=hazard_warning,
             confidence=confidence,
+        )
+
+    except httpx.HTTPStatusError as exc:
+        logger.warning(
+            "DeepSeek Vision API HTTP %s error. Using safe fallback classification.",
+            exc.response.status_code,
+        )
+        if raise_on_error:
+            raise RuntimeError(
+                f"DeepSeek Vision API classification failed (HTTP {exc.response.status_code})"
+            ) from exc
+        return DeepSeekVisionResult(
+            category_code=fallback_category,
+            priority=DEFAULT_FALLBACK_PRIORITY,
+            suggested_department_code=fallback_dept,
+            summary_vi="Sự cố đô thị cần kiểm tra thủ công (hệ thống AI không phản hồi)",
+            hazard_warning=None,
+            confidence=0.5,
         )
 
     except Exception as exc:
