@@ -429,6 +429,14 @@ export default function TaskDetailScreen({ id }: { id: string }) {
           <ExternalLink size={13} {...ic} />Google Maps
         </a>
       </div>
+      <div className="pointer-events-none absolute top-3 right-3 z-10 flex items-center gap-3 rounded-full bg-card/95 px-3 py-1.5 text-[11px] font-semibold shadow-card">
+        <span className="inline-flex items-center gap-1.5 text-ink">
+          <span className="size-2.5 rounded-full bg-done ring-2 ring-done/25" />Điểm đầu
+        </span>
+        <span className="inline-flex items-center gap-1.5 text-ink">
+          <span className="size-2.5 rounded-full bg-urgent ring-2 ring-urgent/25" />Điểm cuối
+        </span>
+      </div>
     </section>
   )
   const status = (

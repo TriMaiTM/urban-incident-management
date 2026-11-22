@@ -1354,20 +1354,12 @@ export default function GoongBentoMap({
       markersRef.current.push(marker)
     })
 
-    // 4b. Route Origin marker (Điểm xuất phát của kỹ thuật viên)
+    // 4b. Route Origin marker (Điểm xuất phát của kỹ thuật viên - chấm xanh gọn, không pill)
     if (routeMarkers?.origin) {
-      const { lng: oLng, lat: oLat, label: oLabel } = routeMarkers.origin
-      const wrap = document.createElement('div')
-      wrap.className = 'relative flex items-center justify-center'
+      const { lng: oLng, lat: oLat } = routeMarkers.origin
       const dot = document.createElement('span')
-      dot.className = 'flex size-8 items-center justify-center rounded-full bg-done text-white shadow-card ring-4 ring-white'
-      dot.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>`
-      const tip = document.createElement('span')
-      tip.className = 'pointer-events-none absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 rounded-full bg-ink px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-card'
-      tip.textContent = oLabel ? `Điểm đầu · ${oLabel}` : 'Điểm đầu'
-      wrap.appendChild(dot)
-      wrap.appendChild(tip)
-      const originMarker = new maplibregl.Marker({ element: wrap, anchor: 'center' })
+      dot.className = 'block size-4 rounded-full bg-done shadow-card ring-[3px] ring-white'
+      const originMarker = new maplibregl.Marker({ element: dot, anchor: 'center' })
         .setLngLat([oLng, oLat])
         .addTo(map)
       markersRef.current.push(originMarker)
@@ -1381,27 +1373,26 @@ export default function GoongBentoMap({
           : xyToLngLat(userPin.x, userPin.y)
       const el = document.createElement('div')
       el.className = 'relative flex items-center justify-center'
-      const badge = document.createElement('span')
-      badge.style.backgroundColor = userPin.bad ? '#e5251b' : '#111111'
-      badge.className = 'relative flex size-9 items-center justify-center rounded-full text-white shadow-card ring-4 ring-white'
-      if (userPin.label) {
-        const labelSpan = document.createElement('span')
-        labelSpan.className = 'text-[13px] font-bold'
-        labelSpan.textContent = userPin.label
-        badge.appendChild(labelSpan)
+      if (routeMarkers && !userPin.label) {
+        // Sleek teardrop map-pin icon for route destination
+        el.innerHTML = `<svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 3px 6px rgba(0,0,0,0.28));"><path d="M14 1C6.82 1 1 6.82 1 14C1 23.25 14 35 14 35C14 35 27 23.25 27 14C27 6.82 21.18 1 14 1Z" fill="#e5251b" stroke="#ffffff" stroke-width="2.2"/><circle cx="14" cy="14" r="4.5" fill="#ffffff"/></svg>`
       } else {
-        badge.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>`
-      }
-      el.appendChild(badge)
-      if (routeMarkers) {
-        const destTip = document.createElement('span')
-        destTip.className = 'pointer-events-none absolute top-full left-1/2 mt-1.5 -translate-x-1/2 rounded-full bg-urgent px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-card'
-        destTip.textContent = routeMarkers.destination?.label || 'Điểm cuối · Hiện trường'
-        el.appendChild(destTip)
+        const badge = document.createElement('span')
+        badge.style.backgroundColor = userPin.bad ? '#e5251b' : '#111111'
+        badge.className = 'relative flex size-9 items-center justify-center rounded-full text-white shadow-card ring-4 ring-white'
+        if (userPin.label) {
+          const labelSpan = document.createElement('span')
+          labelSpan.className = 'text-[13px] font-bold'
+          labelSpan.textContent = userPin.label
+          badge.appendChild(labelSpan)
+        } else {
+          badge.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>`
+        }
+        el.appendChild(badge)
       }
       const marker = new maplibregl.Marker({
         element: el,
-        anchor: 'center',
+        anchor: routeMarkers && !userPin.label ? 'bottom' : 'center',
         draggable: Boolean(onPickRef.current),
       })
         .setLngLat([lng, lat])
