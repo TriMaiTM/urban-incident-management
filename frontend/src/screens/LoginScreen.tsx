@@ -19,7 +19,12 @@ function Google({ loading, onClick }: { loading: boolean; onClick: () => void })
 }
 
 function redirectAfterLogin(role: 'CITIZEN' | 'DISPATCHER' | 'TECHNICIAN' | 'ADMIN', nextPath: string | null) {
-  if (nextPath && nextPath.startsWith('/') && !nextPath.startsWith('/auth')) {
+  if (
+    nextPath &&
+    nextPath.startsWith('/') &&
+    !nextPath.startsWith('/auth') &&
+    nextPath !== '/profile'
+  ) {
     const policy = getRoutePolicy(nextPath)
     if (policy === 'PUBLIC' || policy === 'ANY_AUTH' || policy === role) {
       window.location.href = nextPath

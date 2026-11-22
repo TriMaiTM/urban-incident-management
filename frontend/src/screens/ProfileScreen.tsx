@@ -98,7 +98,11 @@ export default function ProfileScreen() {
     setWBanner({ tone: 'success', text: 'Đã đổi mật khẩu' })
     setCur(''); setPw(''); setPw2(''); setKey((k) => k + 1)
   }
-  const logout = async () => { setBusy('out'); clearAuthSession(); await wait(800); window.location.href = '/auth/login' }
+  const logout = () => {
+    setBusy('out')
+    clearAuthSession()
+    window.location.replace('/auth/login')
+  }
   const off = busy !== ''
   const initials = name.trim().split(/\s+/).slice(-2).map((w) => w[0]).join('')
 

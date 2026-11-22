@@ -437,50 +437,81 @@ export function CompareEvidence({
   photos,
   beforeUrl,
   afterUrl,
-  height = 160,
+  height = 240,
   chipMiddle,
+  contain,
 }: {
   state?: DataState
-  gps: { text: string; ok: boolean }
+  gps?: { text: string; ok: boolean }
   photos?: boolean
   beforeUrl?: string
   afterUrl?: string
   height?: number
   chipMiddle?: boolean
+  contain?: boolean
 }) {
+  const [zoomed, setZoomed] = useState<{ label: string; url: string } | null>(null)
   void photos
   if (state === 'loading')
-    return <div className="grid grid-cols-2 gap-3"><Skeleton className="h-40" /><Skeleton className="h-40" /></div>
+    return <div className="grid grid-cols-2 gap-3"><Skeleton className="h-52" /><Skeleton className="h-52" /></div>
   if (state === 'empty') return <div className="rounded-tile bg-surface"><EmptyState icon={ImageIcon} text="Chưa có ảnh" /></div>
   if (state === 'error') return <div className="rounded-tile bg-surface"><ErrorState text="Không tải ảnh" /></div>
   const pane = (label: string, url?: string) => (
-    <div className="relative flex items-end overflow-hidden rounded-tile bg-surface p-3" style={{ height }}>
+    <div
+      onClick={() => url && setZoomed({ label, url })}
+      title={url ? 'Bấm để phóng to ảnh' : undefined}
+      className={cn(
+        'relative flex items-end overflow-hidden rounded-tile bg-surface p-3',
+        url && 'cursor-zoom-in group',
+      )}
+      style={{ height }}
+    >
       {url ? (
-        <img src={url} alt={label} className="absolute inset-0 size-full object-cover" />
+        <img
+          src={url}
+          alt={label}
+          className={cn(
+            'absolute inset-0 size-full transition-transform duration-300 group-hover:scale-[1.02]',
+            contain ? 'object-contain p-1' : 'object-cover',
+          )}
+        />
       ) : (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-muted">
           <ImageIcon size={24} {...ic} />
           <span className="text-[12px]">Chưa có ảnh {label.toLowerCase()}</span>
         </div>
       )}
-      <span className="relative inline-flex h-6 items-center rounded-full bg-card px-3 text-[12px] font-semibold shadow-card">{label}</span>
+      <span className="relative z-10 inline-flex h-6 items-center rounded-full bg-card/95 px-3 text-[12px] font-semibold shadow-card">{label}</span>
     </div>
   )
-  const chip = (
+  const chip = gps ? (
     <span className={cn('inline-flex h-8 items-center gap-1 rounded-full px-4 text-[12px] font-semibold text-white shadow-card', gps.ok ? 'bg-done' : 'bg-urgent', chipMiddle && 'animate-rise ring-4 ring-card')}>
       <MapPin size={12} {...ic} />{gps.text}
     </span>
-  )
+  ) : null
   return (
     <div className="relative">
       <div className="grid grid-cols-2 gap-3">
         {pane('Trước', beforeUrl)}
-        {pane('Sau', afterUrl ?? beforeUrl)}
+        {pane('Sau', afterUrl)}
       </div>
-      {chipMiddle ? (
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{chip}</div>
+      {chip && (chipMiddle ? (
+        <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">{chip}</div>
       ) : (
         <div className="mt-3 flex justify-center">{chip}</div>
+      ))}
+      {zoomed && (
+        <div
+          role="dialog"
+          onClick={() => setZoomed(null)}
+          className="fixed inset-0 z-[120] flex flex-col items-center justify-center bg-black/80 p-6 backdrop-blur-xs"
+        >
+          <div className="mb-3 flex items-center gap-3">
+            <span className="rounded-full bg-card px-4 py-1 text-[13px] font-semibold text-ink">{zoomed.label}</span>
+            <button type="button" onClick={() => setZoomed(null)} className="rounded-full bg-white/15 px-3 py-1 text-[12px] font-semibold text-white hover:bg-white/25">Đóng</button>
+          </div>
+          <img src={zoomed.url} alt={zoomed.label} className="max-h-[82vh] max-w-[90vw] rounded-card object-contain shadow-2xl" />
+        </div>
       )}
     </div>
   )

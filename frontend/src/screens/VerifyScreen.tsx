@@ -5,15 +5,58 @@ import { Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock, Pac
 import { Avatar, HeaderStat, Button, EmptyState, ErrorState, IconChip, Skeleton, Toast, cn, ic } from '../components/primitives'
 import { CompareEvidence, MapBentoViewport } from '../components/data'
 import { DispatcherRail } from '../components/nav'
-import { DEMO_ID, clock, deadlineOf, getTickets, gpsDeviation, setStatus, shortHash, useTicketVersion } from '../data/tickets'
-import { plan } from './technicianData'
+import { DEMO_ID, clock, deadlineOf, getTickets, gpsDeviation, hydrateTicketDetail, setStatus, shortHash, useTicketVersion, type Ticket } from '../data/tickets'
+import { loadTechAudit, plan } from './technicianData'
 
 type Case = {
   id: string; title: string; address: string; gps: number; ax: number; ay: number; bx: number; by: number
   lat: number; lng: number; latB: number; lngB: number
-  measure: string; material: string; time: string; minutes: number; hash: string; onTime: boolean
+  measure: string; material: string; trafficNote: string; ktvName: string
+  time: string; minutes: number; hash: string; onTime: boolean
   imageUrl?: string; afterImageUrl?: string
 }
+
+function parseTechnicianReport(t: Ticket): { measure: string; material: string; trafficNote: string } {
+  const tp = plan[t.kind]
+  const audit = loadTechAudit(t.id, t.aiSteps ?? tp.steps, t.aiMaterials ?? tp.materials)
+  const fallbackMeasure = audit.steps.map((s) => s.text.trim()).filter(Boolean).join('; ')
+  const checkedMats = audit.materials.filter((m) => m.checked && m.text.trim()).map((m) => m.text.trim())
+  const fallbackMaterial = (checkedMats.length > 0 ? checkedMats : audit.materials.map((m) => m.text.trim()).filter(Boolean)).join(', ')
+
+  const rawNote = t.note?.trim() ?? ''
+  if (rawNote) {
+    const marker = '. Vật tư: '
+    const idx = rawNote.indexOf(marker)
+    if (idx !== -1) {
+      const measure = rawNote.slice(0, idx).trim() || fallbackMeasure
+      const rest = rawNote.slice(idx + marker.length)
+      const dotIdx = rest.lastIndexOf('. ')
+      if (dotIdx !== -1) {
+        return {
+          measure,
+          material: rest.slice(0, dotIdx).trim() || fallbackMaterial,
+          trafficNote: rest.slice(dotIdx + 2).trim() || 'Đã hoàn tất xử lý hiện trường',
+        }
+      }
+      return {
+        measure,
+        material: rest.trim() || fallbackMaterial,
+        trafficNote: 'Đã hoàn tất xử lý hiện trường',
+      }
+    }
+    return {
+      measure: rawNote,
+      material: fallbackMaterial,
+      trafficNote: 'Đã ghi nhận biên bản từ hiện trường',
+    }
+  }
+  return {
+    measure: fallbackMeasure,
+    material: fallbackMaterial,
+    trafficNote: 'Chờ bổ sung ghi chú lưu thông',
+  }
+}
+
 /** Phiếu chờ nghiệm thu (trạng thái RESOLVED) lấy từ nguồn dữ liệu chung (phiếu mới nhất lên đầu). */
 const buildCases = (): Case[] =>
   getTickets()
@@ -22,21 +65,29 @@ const buildCases = (): Case[] =>
     .map((t) => {
       const dev = gpsDeviation(t)
       const start = t.at.IN_PROGRESS ?? t.submittedAt
-      const end = t.at.RESOLVED ?? Date.now()
+      const end = t.at.RESOLVED ?? start
+      const parsed = parseTechnicianReport(t)
       return {
         id: t.id, title: t.title, address: t.address, gps: dev, ax: t.x, ay: t.y, bx: t.x + dev / 3, by: t.y + dev / 9,
         lat: t.gps.lat, lng: t.gps.lng,
         latB: t.gpsAfter?.lat ?? t.gps.lat + 0.0001,
         lngB: t.gpsAfter?.lng ?? t.gps.lng + 0.0001,
-        measure: plan[t.kind].steps.join(', '), material: plan[t.kind].materials.join(', '), time: `${clock(start)} – ${clock(end)}`,
-        minutes: Math.max(1, Math.round((end - start) / 60000)), hash: shortHash(t.hash), onTime: end <= deadlineOf(t),
-        imageUrl: t.imageUrl, afterImageUrl: t.afterImageUrl,
+        measure: parsed.measure,
+        material: parsed.material,
+        trafficNote: parsed.trafficNote,
+        ktvName: t.ktv || 'Kỹ thuật viên hiện trường',
+        time: `${clock(start)} – ${clock(end)}`,
+        minutes: Math.max(1, Math.round((end - start) / 60000)),
+        hash: shortHash(t.hash),
+        onTime: end <= deadlineOf(t),
+        imageUrl: t.imageUrl,
+        afterImageUrl: t.afterImageUrl,
       }
     })
 const emptyCase: Case = {
   id: '—', title: '', address: '', gps: 0, ax: 50, ay: 50, bx: 50, by: 50,
   lat: 16.0678, lng: 108.2208, latB: 16.0679, lngB: 108.2209,
-  measure: '', material: '', time: '', minutes: 0, hash: '', onTime: true,
+  measure: '', material: '', trafficNote: '', ktvName: 'Kỹ thuật viên hiện trường', time: '', minutes: 0, hash: '', onTime: true,
 }
 const RADIUS_PX = 110
 
@@ -74,13 +125,21 @@ export default function VerifyScreen() {
 
   const safeIdx = Math.min(idx, Math.max(0, cases.length - 1))
   const c = cases[safeIdx] ?? emptyCase
+
+  useEffect(() => {
+    if (!c.id || c.id === '—') return
+    void hydrateTicketDetail(c.id)
+  }, [c.id])
+
   const isClosed = closed.includes(c.id)
   const isReopened = reopened.includes(c.id)
   const gpsOk = c.gps < 50
+  const hasPhotos = Boolean(c.imageUrl && c.afterImageUrl)
+  const hasReport = Boolean(c.measure.trim() && c.material.trim())
   const checks = [
     { label: `GPS ${c.gps}m, ngưỡng 50m`, ok: gpsOk },
-    { label: 'Ảnh đã làm mờ NĐ13', ok: true },
-    { label: 'Biên bản đầy đủ', ok: true },
+    { label: 'Ảnh hiện trường Trước & Sau', ok: hasPhotos },
+    { label: 'Biên bản xử lý đầy đủ', ok: hasReport },
     { label: 'Đúng hạn SLA', ok: c.onTime },
   ]
   const pass = checks.every((x) => x.ok)
@@ -105,15 +164,14 @@ export default function VerifyScreen() {
     <>
       <section className="animate-rise shrink-0 rounded-card bg-card p-1.5 shadow-card">
         {loading ? (
-          <div className="grid grid-cols-2 gap-3"><Skeleton className="h-[180px]" /><Skeleton className="h-[180px]" /></div>
+          <div className="grid grid-cols-2 gap-3"><Skeleton className="h-[230px]" /><Skeleton className="h-[230px]" /></div>
         ) : (
           <CompareEvidence
             photos
+            contain
             beforeUrl={c.imageUrl}
             afterUrl={c.afterImageUrl}
-            chipMiddle
-            height={180}
-            gps={{ text: gpsOk ? `GPS: ${c.gps}m Đạt` : `GPS lệch ${c.gps}m`, ok: gpsOk }}
+            height={230}
           />
         )}
       </section>
@@ -140,12 +198,12 @@ export default function VerifyScreen() {
             <div className="space-y-2.5">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10" />)}</div>
           ) : (
             <div key={c.id} className="animate-rise flex flex-1 flex-col justify-between gap-2.5 text-[13px]">
-              {([[Wrench, c.measure], [Package, c.material], [Clock, `${c.time} · ${c.minutes} phút`], [TrafficCone, 'Đã mở lại làn đường']] as const).map(([I, v], i) => (
+              {([[Wrench, c.measure], [Package, c.material], [Clock, `${c.time} · ${c.minutes} phút`], [TrafficCone, c.trafficNote]] as const).map(([I, v], i) => (
                 <div key={i} className="flex items-center gap-2.5"><IconChip icon={I} size={32} /><span className="line-clamp-2">{v}</span></div>
               ))}
               <div className="mt-auto flex items-center gap-2.5 rounded-tile bg-surface p-2.5 text-[12px] text-muted">
-                <Avatar name="Lê Văn Hùng" size={32} />
-                <span className="min-w-0 truncate">KTV Lê Văn Hùng · TB-0457<br />SHA256 <span className="font-semibold text-ink tabular-nums">{c.hash}</span></span>
+                <Avatar name={c.ktvName} size={32} />
+                <span className="min-w-0 truncate">{c.ktvName}<br />SHA256 <span className="font-semibold text-ink tabular-nums">{c.hash}</span></span>
               </div>
             </div>
           )}
