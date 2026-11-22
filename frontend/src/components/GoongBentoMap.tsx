@@ -425,6 +425,10 @@ export interface GoongBentoMapProps {
   onPinClick?: (i: number) => void
   selectedPin?: number
   route?: { x: number; y: number; lat?: number; lng?: number }[]
+  routeMarkers?: {
+    origin: { lng: number; lat: number; label?: string }
+    destination?: { lng: number; lat: number; label?: string }
+  }
   heat?: { x: number; y: number; lat?: number; lng?: number; size: number; alpha: number }[]
   /** Optional interactive 7-district mode for /admin/zones */
   interactiveZones?: InteractiveZoneItem[]
@@ -479,6 +483,7 @@ export default function GoongBentoMap({
   onPinClick,
   selectedPin,
   route,
+  routeMarkers,
   heat,
   interactiveZones,
   selectedZoneId,
@@ -1189,10 +1194,27 @@ export default function GoongBentoMap({
           },
         ],
       })
+      const bounds = new maplibregl.LngLatBounds()
+      for (const c of coords) {
+        bounds.extend([c[0], c[1]])
+      }
+      if (routeMarkers?.origin) {
+        bounds.extend([routeMarkers.origin.lng, routeMarkers.origin.lat])
+      }
+      if (routeMarkers?.destination) {
+        bounds.extend([routeMarkers.destination.lng, routeMarkers.destination.lat])
+      }
+      if (!bounds.isEmpty()) {
+        map.fitBounds(bounds, {
+          padding: { top: 68, right: 44, bottom: 68, left: 44 },
+          maxZoom: 15.5,
+          duration: 550,
+        })
+      }
     } else {
       src.setData({ type: 'FeatureCollection', features: [] })
     }
-  }, [loaded, route, dispatchRoute])
+  }, [loaded, route, dispatchRoute, routeMarkers])
 
   // Update 50m radius circle around userPin
   useEffect(() => {
@@ -1332,6 +1354,25 @@ export default function GoongBentoMap({
       markersRef.current.push(marker)
     })
 
+    // 4b. Route Origin marker (Điểm xuất phát của kỹ thuật viên)
+    if (routeMarkers?.origin) {
+      const { lng: oLng, lat: oLat, label: oLabel } = routeMarkers.origin
+      const wrap = document.createElement('div')
+      wrap.className = 'relative flex items-center justify-center'
+      const dot = document.createElement('span')
+      dot.className = 'flex size-8 items-center justify-center rounded-full bg-done text-white shadow-card ring-4 ring-white'
+      dot.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>`
+      const tip = document.createElement('span')
+      tip.className = 'pointer-events-none absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 rounded-full bg-ink px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-card'
+      tip.textContent = oLabel ? `Điểm đầu · ${oLabel}` : 'Điểm đầu'
+      wrap.appendChild(dot)
+      wrap.appendChild(tip)
+      const originMarker = new maplibregl.Marker({ element: wrap, anchor: 'center' })
+        .setLngLat([oLng, oLat])
+        .addTo(map)
+      markersRef.current.push(originMarker)
+    }
+
     // 5. User / Selected Incident pin (draggable when onPick is provided)
     if (userPin) {
       const [lng, lat] =
@@ -1344,11 +1385,20 @@ export default function GoongBentoMap({
       badge.style.backgroundColor = userPin.bad ? '#e5251b' : '#111111'
       badge.className = 'relative flex size-9 items-center justify-center rounded-full text-white shadow-card ring-4 ring-white'
       if (userPin.label) {
-        badge.innerHTML = `<span class="text-[13px] font-bold">${userPin.label}</span>`
+        const labelSpan = document.createElement('span')
+        labelSpan.className = 'text-[13px] font-bold'
+        labelSpan.textContent = userPin.label
+        badge.appendChild(labelSpan)
       } else {
         badge.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>`
       }
       el.appendChild(badge)
+      if (routeMarkers) {
+        const destTip = document.createElement('span')
+        destTip.className = 'pointer-events-none absolute top-full left-1/2 mt-1.5 -translate-x-1/2 rounded-full bg-urgent px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-card'
+        destTip.textContent = routeMarkers.destination?.label || 'Điểm cuối · Hiện trường'
+        el.appendChild(destTip)
+      }
       const marker = new maplibregl.Marker({
         element: el,
         anchor: 'center',
@@ -1372,9 +1422,11 @@ export default function GoongBentoMap({
 
       markersRef.current.push(marker)
 
-      map.easeTo({ center: [lng, lat], duration: 500 })
+      if (!(route && route.length > 1)) {
+        map.easeTo({ center: [lng, lat], duration: 500 })
+      }
     }
-  }, [loaded, state, pins, selectedPin, userPin, heat, interactiveZones, selectedZoneId, fieldUnits])
+  }, [loaded, state, pins, selectedPin, userPin, heat, interactiveZones, selectedZoneId, fieldUnits, route, routeMarkers])
 
   const handleZoom = (dir: -1 | 0 | 1) => {
     onZoom?.(dir)

@@ -48,7 +48,7 @@ Upgrade the Technician workflow (`/technician/tasks/[id]` and `/technician/tasks
   - Add `fetchOsrmRoute(from, to)` helper in `technicianData.ts` (calling `https://router.project-osrm.org/route/v1/driving/...` with AbortController timeout + straight-line coordinate fallback and Haversine km/minute estimation).
   - **Verify:** `Push-Location frontend; npx tsc --noEmit; Pop-Location`.
 
-- [ ] **Step 3: Origin/Destination Markers & Route Bounds on Map (`GoongBentoMap.tsx` & `data.tsx`)**
+- [x] **Step 3: Origin/Destination Markers & Route Bounds on Map (`GoongBentoMap.tsx` & `data.tsx`)**
   - Support optional `routeMarkers?: { origin: { lng: number; lat: number; label?: string }; destination: { lng: number; lat: number; label?: string } }` (or render distinct start marker + incident destination marker when `route` is provided) and auto `fitBounds` when a street route loads so both Origin ("Điểm đầu") and Destination ("Hiện trường") are clearly visible and labeled.
   - Pass prop cleanly through `MapBentoViewport` in `frontend/src/components/data.tsx`.
   - **Verify:** `Push-Location frontend; npx tsc --noEmit; npx eslint src/components/GoongBentoMap.tsx src/components/data.tsx; Pop-Location`.

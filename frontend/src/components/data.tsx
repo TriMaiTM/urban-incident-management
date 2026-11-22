@@ -354,10 +354,15 @@ export function MapBentoViewport({
   onPinClick,
   selectedPin,
   route,
+  routeMarkers,
   heat,
 }: {
   heat?: { x: number; y: number; lat?: number; lng?: number; size: number; alpha: number }[]
   route?: { x: number; y: number; lat?: number; lng?: number }[]
+  routeMarkers?: {
+    origin: { lng: number; lat: number; label?: string }
+    destination?: { lng: number; lat: number; label?: string }
+  }
   image?: string
   imageRatio?: number
   zoom?: number
@@ -386,6 +391,7 @@ export function MapBentoViewport({
       onPinClick={onPinClick}
       selectedPin={selectedPin}
       route={route}
+      routeMarkers={routeMarkers}
       heat={heat}
     />
   )
