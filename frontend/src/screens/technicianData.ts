@@ -11,6 +11,7 @@ export type Task = {
   done?: string; assigned: string
   status: Status; statusText: string; finished: boolean; gpsDev: number; hash: string
   startedAt?: string; resolvedAt?: string; gps: Gps; gpsAfter?: Gps
+  aiSteps?: string[]; aiMaterials?: string[]; aiSummary?: string; aiHazard?: string; hasAiPlan: boolean
 }
 const OPEN: Status[] = ['ASSIGNED', 'IN_PROGRESS', 'REOPENED']
 const DONE: Status[] = ['RESOLVED', 'CONFIRMED', 'CLOSED']
@@ -18,12 +19,14 @@ const toTask = (t: Ticket): Task => {
   const km = Math.hypot(t.x - WORK_BASE.x, t.y - WORK_BASE.y) * 0.05
   const finished = DONE.includes(t.status)
   const doneAt = t.at.RESOLVED ?? t.at.CONFIRMED ?? t.at.CLOSED
+  const hasAiPlan = Boolean((t.aiSteps && t.aiSteps.length > 0) || (t.aiMaterials && t.aiMaterials.length > 0))
   return {
     id: t.id, title: t.title, address: t.address, kind: t.kind, level: levelOf(t), remaining: remainingSec(t),
     distance: `${km.toFixed(1).replace('.', ',')} km`, eta: finished ? '' : `${Math.max(3, Math.round(km * 4.8))} phút`, x: t.x, y: t.y,
     done: finished && doneAt ? `${agoText(doneAt)} trước` : undefined, assigned: t.at.ASSIGNED ? clock(t.at.ASSIGNED) : '--:--',
     status: t.status, statusText: statusLabel[t.status], finished, gpsDev: gpsDeviation(t), hash: t.hash,
     startedAt: t.at.IN_PROGRESS ? clock(t.at.IN_PROGRESS) : undefined, resolvedAt: doneAt ? clock(doneAt) : undefined, gps: t.gps, gpsAfter: t.gpsAfter,
+    aiSteps: t.aiSteps, aiMaterials: t.aiMaterials, aiSummary: t.aiSummary, aiHazard: t.aiHazard, hasAiPlan,
   }
 }
 /** Nhiệm vụ của kỹ thuật viên: phiếu đã giao trở đi. Gọi lại mỗi lần render để đồng hồ luôn đúng. */
@@ -71,4 +74,141 @@ export const plan: Record<Kind, { materials: string[]; steps: string[] }> = {
   road: { materials: ['Nhựa nguội 4', 'Máy đầm 1', 'Cọc tiêu 4'], steps: ['Rào chắn làn đường', 'Cắt vá mặt đường', 'Đầm nén hoàn trả'] },
   light: { materials: ['Bóng LED 1', 'Xe thang 1', 'Cáp 10m'], steps: ['Ngắt nguồn điện', 'Thay bóng đèn', 'Kiểm tra tủ điều khiển'] },
   trash: { materials: ['Xe ép rác 1', 'Bao rác 30', 'Chổi quét 2'], steps: ['Thu gom rác tràn', 'Quét dọn vệ sinh', 'Phun khử mùi'] },
+}
+
+export const DEFAULT_TECH_ORIGIN = {
+  lng: 108.165,
+  lat: 16.0712,
+  label: 'Trạm đội trực Đà Nẵng',
+}
+
+export type TechStepItem = { text: string; done: boolean }
+export type TechMaterialItem = { text: string; checked: boolean }
+export type TechAuditPlan = {
+  steps: TechStepItem[]
+  materials: TechMaterialItem[]
+  editedByTech: boolean
+  updatedAt: number
+}
+
+const AUDIT_STORAGE_KEY = 'urbana.tech_audit.v1'
+
+function readAuditMap(): Record<string, TechAuditPlan> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(AUDIT_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, TechAuditPlan>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+export function buildDefaultAuditPlan(steps: string[], materials: string[]): TechAuditPlan {
+  return {
+    steps: steps.map((text) => ({ text, done: false })),
+    materials: materials.map((text) => ({ text, checked: true })),
+    editedByTech: false,
+    updatedAt: Date.now(),
+  }
+}
+
+export function loadTechAudit(taskId: string, fallbackSteps: string[], fallbackMaterials: string[]): TechAuditPlan {
+  const map = readAuditMap()
+  const existing = map[taskId]
+  if (existing && Array.isArray(existing.steps) && Array.isArray(existing.materials)) {
+    const steps = existing.steps.filter(
+      (s): s is TechStepItem => Boolean(s) && typeof s.text === 'string' && typeof s.done === 'boolean',
+    )
+    const materials = existing.materials.filter(
+      (m): m is TechMaterialItem => Boolean(m) && typeof m.text === 'string' && typeof m.checked === 'boolean',
+    )
+    return {
+      steps,
+      materials,
+      editedByTech: Boolean(existing.editedByTech),
+      updatedAt: typeof existing.updatedAt === 'number' ? existing.updatedAt : Date.now(),
+    }
+  }
+  return buildDefaultAuditPlan(fallbackSteps, fallbackMaterials)
+}
+
+export function saveTechAudit(taskId: string, audit: TechAuditPlan): void {
+  if (typeof window === 'undefined') return
+  const map = readAuditMap()
+  map[taskId] = { ...audit, updatedAt: Date.now() }
+  try {
+    localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export type OsrmRouteResult = {
+  points: { x: number; y: number; lng: number; lat: number }[]
+  distanceKm: number
+  durationMin: number
+  isLiveRoad: boolean
+}
+
+function haversineKm(a: { lng: number; lat: number }, b: { lng: number; lat: number }): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180
+  const R = 6371
+  const dLat = toRad(b.lat - a.lat)
+  const dLng = toRad(b.lng - a.lng)
+  const s =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s))
+}
+
+export async function fetchOsrmRoute(
+  from: { lng: number; lat: number },
+  to: { lng: number; lat: number },
+): Promise<OsrmRouteResult> {
+  const directKm = haversineKm(from, to)
+  const fallback: OsrmRouteResult = {
+    points: [
+      { x: 0, y: 0, lng: from.lng, lat: from.lat },
+      { x: 0, y: 0, lng: to.lng, lat: to.lat },
+    ],
+    distanceKm: +directKm.toFixed(1),
+    durationMin: Math.max(3, Math.round(directKm * 3.5)),
+    isLiveRoad: false,
+  }
+  if (typeof window === 'undefined') return fallback
+  const ctrl = new AbortController()
+  const timer = window.setTimeout(() => ctrl.abort(), 4500)
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${from.lng.toFixed(6)},${from.lat.toFixed(6)};${to.lng.toFixed(6)},${to.lat.toFixed(6)}?overview=full&geometries=geojson`
+    const res = await fetch(url, { signal: ctrl.signal })
+    if (!res.ok) return fallback
+    const data = (await res.json()) as {
+      routes?: Array<{
+        distance?: number
+        duration?: number
+        geometry?: { coordinates?: Array<[number, number]> }
+      }>
+    }
+    const route = data.routes?.[0]
+    const coords = route?.geometry?.coordinates
+    if (coords && coords.length >= 2) {
+      const distanceKm = route.distance ? +(route.distance / 1000).toFixed(1) : fallback.distanceKm
+      const durationMin = route.duration ? Math.max(2, Math.round(route.duration / 60)) : fallback.durationMin
+      return {
+        points: coords.map(([lng, lat]) => ({ x: 0, y: 0, lng, lat })),
+        distanceKm,
+        durationMin,
+        isLiveRoad: true,
+      }
+    }
+  } catch {
+    // fall back to straight line
+  } finally {
+    window.clearTimeout(timer)
+  }
+  return fallback
 }

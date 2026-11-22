@@ -150,6 +150,10 @@ export type Ticket = {
   note?: string
   imageUrl?: string
   afterImageUrl?: string
+  aiSteps?: string[]
+  aiMaterials?: string[]
+  aiSummary?: string
+  aiHazard?: string
   at: Partial<Record<Status, number>>
 }
 
@@ -327,6 +331,28 @@ export function mapApiIncidentToTicket(inc: ApiIncidentOut | ApiIncidentDetailOu
     rated = inc.feedback.rating
   }
 
+  let aiSteps: string[] | undefined
+  let aiMaterials: string[] | undefined
+  let aiSummary: string | undefined
+  let aiHazard: string | undefined
+  if ('ai_classification_raw' in inc && inc.ai_classification_raw && typeof inc.ai_classification_raw === 'object') {
+    const raw = inc.ai_classification_raw
+    if (Array.isArray(raw.repair_steps)) {
+      const cleaned = raw.repair_steps.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map((s) => s.trim())
+      if (cleaned.length > 0) aiSteps = cleaned
+    }
+    if (Array.isArray(raw.repair_materials)) {
+      const cleaned = raw.repair_materials.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map((s) => s.trim())
+      if (cleaned.length > 0) aiMaterials = cleaned
+    }
+    if (typeof raw.summary_vi === 'string' && raw.summary_vi.trim()) {
+      aiSummary = raw.summary_vi.trim()
+    }
+    if (typeof raw.hazard_warning === 'string' && raw.hazard_warning.trim()) {
+      aiHazard = raw.hazard_warning.trim()
+    }
+  }
+
   const unit =
     (inc.assigned_department_code
       ? DEPT_CODE_TO_UNIT[inc.assigned_department_code]
@@ -354,6 +380,10 @@ export function mapApiIncidentToTicket(inc: ApiIncidentOut | ApiIncidentDetailOu
     note,
     imageUrl,
     afterImageUrl,
+    aiSteps,
+    aiMaterials,
+    aiSummary,
+    aiHazard,
     at,
   }
 }
@@ -368,6 +398,10 @@ export function upsertBackendIncident(inc: ApiIncidentOut | ApiIncidentDetailOut
     mapped.note = mapped.note ?? prev.note
     mapped.rated = mapped.rated ?? prev.rated
     mapped.gpsAfter = mapped.gpsAfter ?? prev.gpsAfter
+    mapped.aiSteps = mapped.aiSteps ?? prev.aiSteps
+    mapped.aiMaterials = mapped.aiMaterials ?? prev.aiMaterials
+    mapped.aiSummary = mapped.aiSummary ?? prev.aiSummary
+    mapped.aiHazard = mapped.aiHazard ?? prev.aiHazard
   }
   liveTicketsById.set(mapped.id, mapped)
   if (typeof window !== 'undefined') {
@@ -379,6 +413,16 @@ export function upsertBackendIncident(inc: ApiIncidentOut | ApiIncidentDetailOut
     window.dispatchEvent(new Event(EVT))
   }
   return mapped
+}
+
+export async function hydrateTicketDetail(ticketCode: string): Promise<Ticket | null> {
+  if (typeof window === 'undefined' || !ticketCode) return null
+  try {
+    const detail = await apiGetIncidentDetail(ticketCode)
+    return upsertBackendIncident(detail)
+  } catch {
+    return null
+  }
 }
 
 export async function syncTicketsFromBackend(): Promise<void> {
@@ -401,6 +445,10 @@ export async function syncTicketsFromBackend(): Promise<void> {
         mapped.note = mapped.note ?? prev.note
         mapped.rated = mapped.rated ?? prev.rated
         mapped.gpsAfter = mapped.gpsAfter ?? prev.gpsAfter
+        mapped.aiSteps = mapped.aiSteps ?? prev.aiSteps
+        mapped.aiMaterials = mapped.aiMaterials ?? prev.aiMaterials
+        mapped.aiSummary = mapped.aiSummary ?? prev.aiSummary
+        mapped.aiHazard = mapped.aiHazard ?? prev.aiHazard
       }
       liveTicketsById.set(mapped.id, mapped)
       if (

@@ -42,7 +42,7 @@ Upgrade the Technician workflow (`/technician/tasks/[id]` and `/technician/tasks
   - Add unit test in `backend/tests/test_deepseek_vision.py` verifying default and custom AI `repair_steps` / `repair_materials` without making real HTTP calls.
   - **Verify:** `py -m compileall -q backend/app` and `Push-Location backend; py -m pytest tests/test_deepseek_vision.py -v; Pop-Location`.
 
-- [ ] **Step 2: Propagate AI repair plan & per-task audit storage (`tickets.ts` & `technicianData.ts`)**
+- [x] **Step 2: Propagate AI repair plan & per-task audit storage (`tickets.ts` & `technicianData.ts`)**
   - Update `Ticket` (`aiSteps?: string[]`, `aiMaterials?: string[]`) in `frontend/src/data/tickets.ts` from `inc.ai_classification_raw`.
   - Update `Task` in `frontend/src/screens/technicianData.ts` to expose `aiSteps`, `aiMaterials`, `hasAiPlan`, and audited helper functions (`loadTechAudit(taskId, fallback)`, `saveTechAudit(taskId, audit)` in `localStorage`), plus `DEFAULT_TECH_ORIGIN = { lng: 108.165, lat: 16.0712, label: 'Trạm đội trực Đà Nẵng' }`.
   - Add `fetchOsrmRoute(from, to)` helper in `technicianData.ts` (calling `https://router.project-osrm.org/route/v1/driving/...` with AbortController timeout + straight-line coordinate fallback and Haversine km/minute estimation).
