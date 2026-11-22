@@ -22,7 +22,8 @@ import {
   Check,
   type LucideProps,
 } from 'lucide-react'
-import { useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import GoongBentoMap from './GoongBentoMap'
 import {
   Button,
@@ -451,17 +452,33 @@ export function CompareEvidence({
   contain?: boolean
 }) {
   const [zoomed, setZoomed] = useState<{ label: string; url: string } | null>(null)
+  const [zoomDims, setZoomDims] = useState<{ w: number; h: number } | null>(null)
+  useEffect(() => {
+    if (!zoomed) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setZoomed(null)
+        setZoomDims(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [zoomed])
   void photos
   if (state === 'loading')
-    return <div className="grid grid-cols-2 gap-3"><Skeleton className="h-52" /><Skeleton className="h-52" /></div>
+    return <div className="grid grid-cols-2 gap-3"><Skeleton className="h-64" /><Skeleton className="h-64" /></div>
   if (state === 'empty') return <div className="rounded-tile bg-surface"><EmptyState icon={ImageIcon} text="Chưa có ảnh" /></div>
   if (state === 'error') return <div className="rounded-tile bg-surface"><ErrorState text="Không tải ảnh" /></div>
   const pane = (label: string, url?: string) => (
     <div
-      onClick={() => url && setZoomed({ label, url })}
-      title={url ? 'Bấm để phóng to ảnh' : undefined}
+      onClick={() => {
+        if (!url) return
+        setZoomDims(null)
+        setZoomed({ label, url })
+      }}
+      title={url ? 'Bấm để xem chi tiết độ phân giải gốc' : undefined}
       className={cn(
-        'relative flex items-end overflow-hidden rounded-tile bg-surface p-3',
+        'relative flex items-end justify-between overflow-hidden rounded-tile bg-surface p-3',
         url && 'cursor-zoom-in group',
       )}
       style={{ height }}
@@ -471,7 +488,7 @@ export function CompareEvidence({
           src={url}
           alt={label}
           className={cn(
-            'absolute inset-0 size-full transition-transform duration-300 group-hover:scale-[1.02]',
+            'absolute inset-0 size-full transition-transform duration-300 group-hover:scale-[1.03]',
             contain ? 'object-contain p-1' : 'object-cover',
           )}
         />
@@ -482,6 +499,11 @@ export function CompareEvidence({
         </div>
       )}
       <span className="relative z-10 inline-flex h-6 items-center rounded-full bg-card/95 px-3 text-[12px] font-semibold shadow-card">{label}</span>
+      {url && (
+        <span className="relative z-10 inline-flex h-6 items-center gap-1 rounded-full bg-ink/75 px-2.5 text-[11px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+          <Search size={11} {...ic} />Phóng to
+        </span>
+      )}
     </div>
   )
   const chip = gps ? (
@@ -500,18 +522,51 @@ export function CompareEvidence({
       ) : (
         <div className="mt-3 flex justify-center">{chip}</div>
       ))}
-      {zoomed && (
+      {zoomed && typeof document !== 'undefined' && createPortal(
         <div
           role="dialog"
-          onClick={() => setZoomed(null)}
-          className="fixed inset-0 z-[120] flex flex-col items-center justify-center bg-black/80 p-6 backdrop-blur-xs"
+          aria-modal="true"
+          onClick={() => {
+            setZoomed(null)
+            setZoomDims(null)
+          }}
+          className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-black/85 p-4 backdrop-blur-sm md:p-8"
         >
-          <div className="mb-3 flex items-center gap-3">
-            <span className="rounded-full bg-card px-4 py-1 text-[13px] font-semibold text-ink">{zoomed.label}</span>
-            <button type="button" onClick={() => setZoomed(null)} className="rounded-full bg-white/15 px-3 py-1 text-[12px] font-semibold text-white hover:bg-white/25">Đóng</button>
+          <div className="mb-3 flex items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
+            <span className="rounded-full bg-card px-4 py-1 text-[13px] font-semibold text-ink shadow-card">{zoomed.label}</span>
+            {zoomDims && (
+              <span className="rounded-full bg-white/15 px-3 py-1 text-[12px] font-medium text-white tabular-nums">
+                {zoomDims.w} × {zoomDims.h}px
+              </span>
+            )}
+            <a
+              href={zoomed.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-full bg-white/15 px-3 py-1 text-[12px] font-semibold text-white transition hover:bg-white/25"
+            >
+              Mở ảnh gốc ↗
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                setZoomed(null)
+                setZoomDims(null)
+              }}
+              className="rounded-full bg-white/15 px-3.5 py-1 text-[12px] font-semibold text-white transition hover:bg-white/25"
+            >
+              Đóng (Esc)
+            </button>
           </div>
-          <img src={zoomed.url} alt={zoomed.label} className="max-h-[82vh] max-w-[90vw] rounded-card object-contain shadow-2xl" />
-        </div>
+          <img
+            src={zoomed.url}
+            alt={zoomed.label}
+            onClick={(e) => e.stopPropagation()}
+            onLoad={(e) => setZoomDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+            className="max-h-[86vh] max-w-[94vw] rounded-card object-contain shadow-2xl"
+          />
+        </div>,
+        document.body,
       )}
     </div>
   )

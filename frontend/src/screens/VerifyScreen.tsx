@@ -105,7 +105,10 @@ function Confetti() {
 export default function VerifyScreen() {
   const version = useTicketVersion()
   const forced = new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state')
-  const cases = useMemo(buildCases, [version])
+  const cases = useMemo(() => {
+    void version
+    return buildCases()
+  }, [version])
   const [idx, setIdx] = useState(0)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -118,9 +121,12 @@ export default function VerifyScreen() {
   const [failed, setFailed] = useState(forced === 'error')
 
   useEffect(() => {
-    setLoading(true)
+    const t0 = setTimeout(() => setLoading(true), 0)
     const t = setTimeout(() => setLoading(false), 450)
-    return () => clearTimeout(t)
+    return () => {
+      clearTimeout(t0)
+      clearTimeout(t)
+    }
   }, [idx])
 
   const safeIdx = Math.min(idx, Math.max(0, cases.length - 1))
@@ -161,23 +167,23 @@ export default function VerifyScreen() {
   ) : allDone ? (
     <div className="flex flex-1 items-center justify-center"><div className="rounded-card bg-card p-8 text-center shadow-card"><EmptyState icon={CheckCircle2} tone="done" text="Đã nghiệm thu hết" /><Button variant="subtle" onClick={reload}>Nạp lại</Button></div></div>
   ) : (
-    <>
-      <section className="animate-rise shrink-0 rounded-card bg-card p-1.5 shadow-card">
-        {loading ? (
-          <div className="grid grid-cols-2 gap-3"><Skeleton className="h-[230px]" /><Skeleton className="h-[230px]" /></div>
-        ) : (
-          <CompareEvidence
-            photos
-            contain
-            beforeUrl={c.imageUrl}
-            afterUrl={c.afterImageUrl}
-            height={230}
-          />
-        )}
-      </section>
+    <div className="grid min-h-0 flex-1 grid-cols-12 gap-3.5 overflow-hidden">
+      {/* Cột trái (7/12): Ảnh đối chiếu Trước/Sau cỡ lớn 4:3 + Bản đồ Bán kính 50m */}
+      <div className="col-span-7 flex min-h-0 flex-col gap-3.5">
+        <section className="animate-rise shrink-0 rounded-card bg-card p-2 shadow-card">
+          {loading ? (
+            <div className="grid grid-cols-2 gap-3"><Skeleton className="h-[280px]" /><Skeleton className="h-[280px]" /></div>
+          ) : (
+            <CompareEvidence
+              photos
+              beforeUrl={c.imageUrl}
+              afterUrl={c.afterImageUrl}
+              height={280}
+            />
+          )}
+        </section>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[1fr_360px_300px] gap-3.5 overflow-hidden">
-        <section className="relative h-full min-h-0 overflow-hidden rounded-card shadow-card">
+        <section className="relative min-h-0 flex-1 overflow-hidden rounded-card shadow-card">
           <MapBentoViewport
             fill
             detailed
@@ -191,15 +197,18 @@ export default function VerifyScreen() {
             <span className="text-[13px] font-semibold">Bán kính 50m</span>
           </div>
         </section>
+      </div>
 
-        <section className="animate-rise flex min-h-0 flex-col overflow-y-auto rounded-card bg-card p-4 shadow-card" style={{ animationDelay: '80ms' }}>
+      {/* Cột phải (5/12): Biên bản + Tổng kết + Nút duyệt */}
+      <div className="col-span-5 flex min-h-0 flex-col gap-3.5">
+        <section className="animate-rise flex min-h-0 flex-1 flex-col overflow-y-auto rounded-card bg-card p-4 shadow-card" style={{ animationDelay: '80ms' }}>
           <h2 className="mb-3 shrink-0 text-[15px] font-semibold">Biên bản</h2>
           {loading ? (
             <div className="space-y-2.5">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10" />)}</div>
           ) : (
             <div key={c.id} className="animate-rise flex flex-1 flex-col justify-between gap-2.5 text-[13px]">
               {([[Wrench, c.measure], [Package, c.material], [Clock, `${c.time} · ${c.minutes} phút`], [TrafficCone, c.trafficNote]] as const).map(([I, v], i) => (
-                <div key={i} className="flex items-center gap-2.5"><IconChip icon={I} size={32} /><span className="line-clamp-2">{v}</span></div>
+                <div key={i} className="flex items-start gap-2.5"><IconChip icon={I} size={32} /><span className="pt-1 leading-snug">{v}</span></div>
               ))}
               <div className="mt-auto flex items-center gap-2.5 rounded-tile bg-surface p-2.5 text-[12px] text-muted">
                 <Avatar name={c.ktvName} size={32} />
@@ -210,38 +219,38 @@ export default function VerifyScreen() {
         </section>
 
         <section
-          className="relative flex min-h-0 flex-col justify-between gap-3 overflow-y-auto rounded-card p-4 text-white shadow-card"
+          className="relative shrink-0 overflow-hidden rounded-card p-4 text-white shadow-card"
           style={{ background: isClosed ? 'radial-gradient(120% 140% at 100% 100%, rgba(22,163,74,0.55) 0%, rgba(22,163,74,0) 60%), #111111' : 'radial-gradient(120% 140% at 100% 100%, rgba(229,37,27,0.5) 0%, rgba(229,37,27,0) 60%), #111111' }}
         >
           {isClosed && <Confetti key={burst} />}
           <div className="relative flex items-center justify-between">
             <h2 className="text-[15px] font-semibold">Tổng kết</h2>
-            <span className="relative flex size-9 items-center justify-center">
+            <span className="relative flex size-8 items-center justify-center">
               {isClosed && <span className="absolute inset-0 animate-pulse-soft rounded-full bg-done" />}
               <IconChip icon={isClosed ? CheckCircle2 : pass ? Check : X} tone={isClosed || pass ? 'done' : 'urgent'} size={32} />
             </span>
           </div>
-          <div className="relative">
-            <p key={String(isClosed) + String(isReopened)} className="animate-rise text-[28px] leading-none font-bold">
+          <div className="relative mt-2 flex items-end justify-between gap-4">
+            <p key={String(isClosed) + String(isReopened)} className="animate-rise text-[26px] leading-none font-bold">
               {isClosed ? 'Đã xác nhận' : isReopened ? 'Mở lại' : pass ? 'Đạt' : 'Không đạt'}
             </p>
-            <ul className="mt-3 space-y-1.5">
+            <ul className="grid grid-cols-2 gap-x-3 gap-y-1">
               {checks.map((k) => (
-                <li key={k.label} className="flex items-center gap-2 text-[12px] text-white/85">
-                  {k.ok ? <Check size={14} {...ic} className="shrink-0 text-done" /> : <X size={14} {...ic} className="shrink-0 text-urgent" />}{k.label}
+                <li key={k.label} className="flex items-center gap-1.5 text-[11px] text-white/85">
+                  {k.ok ? <Check size={13} {...ic} className="shrink-0 text-done" /> : <X size={13} {...ic} className="shrink-0 text-urgent" />}{k.label}
                 </li>
               ))}
             </ul>
           </div>
         </section>
-      </div>
 
-      <div className="flex shrink-0 items-center justify-end gap-3 pt-0.5">
-        <Button size="md" variant="subtle" disabled={busy || drafts.includes(c.id)} onClick={draft}>{drafts.includes(c.id) ? 'Đã lưu nháp' : 'Lưu nháp'}</Button>
-        <Button size="md" variant="secondary" icon={RotateCcw} disabled={busy} onClick={redo}>Yêu cầu làm lại</Button>
-        <Button size="md" icon={Check} disabled={busy || !pass || loading} onClick={approve}>Duyệt nghiệm thu</Button>
+        <div className="flex shrink-0 items-center justify-end gap-2.5">
+          <Button size="md" variant="subtle" disabled={busy || drafts.includes(c.id)} onClick={draft}>{drafts.includes(c.id) ? 'Đã lưu nháp' : 'Lưu nháp'}</Button>
+          <Button size="md" variant="secondary" icon={RotateCcw} disabled={busy} onClick={redo}>Yêu cầu làm lại</Button>
+          <Button size="md" icon={Check} disabled={busy || !pass || loading} onClick={approve}>Duyệt nghiệm thu</Button>
+        </div>
       </div>
-    </>
+    </div>
   )
 
   return (
