@@ -1,16 +1,35 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Clock, Construction, Droplets, Lightbulb, Navigation, Trash2, TreeDeciduous, Users, Wrench } from 'lucide-react'
 import { Avatar, Button, EmptyState, ErrorState, IconChip, PillTab, Skeleton, StatusPill, cn, ic } from '../components/primitives'
 import { MapBentoViewport, MetricBentoCard } from '../components/data'
 import { TechnicianNav } from '../components/nav'
-import { fmtClock, getTasks, useTick, type Task } from './technicianData'
-import { useTicketVersion } from '../data/tickets'
+import { fmtClock, getTasks, type Task } from './technicianData'
+import { toXY, useTicketVersion } from '../data/tickets'
+import { getStoredUser } from '../lib/backend-api'
 
 const kindIcon = { flood: Droplets, road: Construction, tree: TreeDeciduous, trash: Trash2, light: Lightbulb }
 
-function TaskCard({ task, remaining, featured, onHover, delay }: { task: Task; remaining: number; featured: boolean; onHover: (id: string | null) => void; delay: number }) {
+function getShiftLabel(): string {
+  const h = new Date().getHours()
+  if (h >= 6 && h < 14) return 'Ca sáng 06:00 – 14:00'
+  if (h >= 14 && h < 22) return 'Ca chiều 14:00 – 22:00'
+  return 'Ca đêm 22:00 – 06:00'
+}
+
+function TaskSlaPill({ initialRemaining, featured }: { initialRemaining: number; featured: boolean }) {
+  const [elapsed, setElapsed] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setElapsed((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const sec = Math.max(0, initialRemaining - elapsed)
+  const pill = cn('inline-flex h-6 items-center gap-1 rounded-full px-3 text-[12px] font-semibold tabular-nums', featured ? 'bg-white/15 text-white' : 'bg-surface text-ink')
+  return <span className={cn(pill, sec < 1800 && 'animate-pulse')}><Clock size={12} {...ic} />{fmtClock(sec)}</span>
+}
+
+function TaskCard({ task, featured, onHover, delay }: { task: Task; featured: boolean; onHover: (id: string | null) => void; delay: number }) {
   const I = kindIcon[task.kind]
   const done = task.finished
   const pill = cn('inline-flex h-6 items-center gap-1 rounded-full px-3 text-[12px] font-semibold tabular-nums', featured ? 'bg-white/15 text-white' : 'bg-surface text-ink')
@@ -38,7 +57,7 @@ function TaskCard({ task, remaining, featured, onHover, delay }: { task: Task; r
         {done ? (
           <span className={pill}><Clock size={12} {...ic} />{task.done}</span>
         ) : (
-          <span className={cn(pill, remaining < 1800 && 'animate-pulse')}><Clock size={12} {...ic} />{fmtClock(remaining)}</span>
+          <TaskSlaPill key={`${task.id}-${task.remaining}`} initialRemaining={task.remaining} featured={featured} />
         )}
         <span className={pill}><Navigation size={12} {...ic} />{task.distance}</span>
         <span className={cn('inline-flex h-6 items-center gap-1 rounded-full px-3 text-[12px] font-semibold', task.status === 'IN_PROGRESS' ? (featured ? 'bg-accent text-white' : 'bg-ink text-white') : featured ? 'bg-white text-ink' : 'bg-surface text-ink')}>{task.statusText}</span>
@@ -56,15 +75,50 @@ export default function TaskListScreen() {
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(forced === 'error')
   const [hover, setHover] = useState<string | null>(null)
-  useTick()
-  useTicketVersion()
-  const tasks = getTasks()
+  const [techGps, setTechGps] = useState<{ x: number; y: number; lat: number; lng: number } | null>(null)
+  const version = useTicketVersion()
+  const tasks = useMemo(() => {
+    void version
+    return getTasks()
+  }, [version])
+  const userName = getStoredUser()?.full_name || 'Kỹ thuật viên'
+  const shiftLabel = useMemo(() => getShiftLabel(), [])
+
   useEffect(() => { const t = setTimeout(() => setLoading(false), 700); return () => clearTimeout(t) }, [])
 
-  const active = forced === 'empty' ? [] : tasks.filter((t) => !t.finished)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords
+        if (latitude >= 15.9 && latitude <= 16.3 && longitude >= 107.8 && longitude <= 108.4) {
+          const xy = toXY(latitude, longitude)
+          setTechGps({ x: xy.x, y: xy.y, lat: +latitude.toFixed(6), lng: +longitude.toFixed(6) })
+        }
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 4500, maximumAge: 60000 },
+    )
+  }, [])
+
+  const active = useMemo(
+    () => (forced === 'empty' ? [] : tasks.filter((t) => !t.finished)),
+    [forced, tasks],
+  )
   const history = tasks.filter((t) => t.finished)
   const list = tab === 'Lịch sử' ? history : active
   const hoverIdx = active.findIndex((t) => t.id === hover)
+  const onTimeCount = history.filter((t) => t.remaining >= 0).length
+  const onTimePct = history.length > 0 ? Math.round((onTimeCount / history.length) * 100) : 100
+
+  const mapPins = useMemo(
+    () => active.map((t) => ({ x: t.x, y: t.y, lat: t.gps.lat, lng: t.gps.lng, level: t.level })),
+    [active],
+  )
+  const techPin = useMemo(
+    () => (techGps ? { x: techGps.x, y: techGps.y, lat: techGps.lat, lng: techGps.lng, level: 'done' as const } : undefined),
+    [techGps],
+  )
 
   const body = (() => {
     if (loading) return [0, 1, 2].map((i) => <Skeleton key={i} className="h-[132px] rounded-card" />)
@@ -80,7 +134,7 @@ export default function TaskListScreen() {
         <div className="rounded-card bg-card p-6 shadow-card"><EmptyState icon={CheckCircle2} tone="done" text="Đã làm xong hết" /></div>
       )
     return list.map((t, i) => (
-      <TaskCard key={t.id + tab} task={t} remaining={t.remaining} featured={tab !== 'Lịch sử' && i === 0 && t.level === 'urgent'} onHover={setHover} delay={i * 70} />
+      <TaskCard key={t.id + tab} task={t} featured={tab !== 'Lịch sử' && i === 0 && t.level === 'urgent'} onHover={setHover} delay={i * 70} />
     ))
   })()
 
@@ -88,8 +142,8 @@ export default function TaskListScreen() {
     <div className="flex flex-col gap-4 md:order-2 md:w-[440px] md:shrink-0">
       <div className="grid grid-cols-3 gap-2 md:gap-4">
         <MetricBentoCard compact dark title="Được giao" value={active.length} icon={Wrench} />
-        <MetricBentoCard compact title="Xong hôm nay" value={4} icon={CheckCircle2} tone="done" chart="bars" series={[1, 2, 1, 3, 2, 4]} />
-        <MetricBentoCard compact title="Đúng hạn" value={96} suffix="%" icon={Users} chart="spark" series={[5, 6, 5, 8, 7, 9]} />
+        <MetricBentoCard compact title="Đã xong" value={history.length} icon={CheckCircle2} tone="done" caption="Tổng phiếu" />
+        <MetricBentoCard compact title="Đúng hạn" value={onTimePct} suffix="%" icon={Users} caption={history.length > 0 ? `${onTimeCount}/${history.length} phiếu` : 'Chưa có lịch sử'} />
       </div>
       <section className="relative h-[200px] overflow-hidden rounded-card shadow-card md:h-auto md:min-h-[420px] md:flex-1">
         <MapBentoViewport
@@ -97,10 +151,10 @@ export default function TaskListScreen() {
           detailed
           controls="bottom"
           state={loading ? 'loading' : 'normal'}
-          pins={active}
+          pins={mapPins}
           selectedPin={hoverIdx >= 0 ? hoverIdx : undefined}
           onPinClick={(i) => { window.location.href = `/technician/tasks/${active[i].id}` }}
-          userPin={{ x: 24, y: 50, level: 'low' }}
+          userPin={techPin}
         />
       </section>
     </div>
@@ -114,9 +168,9 @@ export default function TaskListScreen() {
           <header className="animate-rise mb-4 flex items-end justify-between">
             <div>
               <h1 className="text-[24px] font-bold">Nhiệm vụ</h1>
-              <p className="mt-1 text-[12px] text-muted">Ca sáng, Đội cầu đường Hải Châu</p>
+              <p className="mt-1 text-[12px] text-muted">{shiftLabel} · {userName}</p>
             </div>
-            <a href="/profile" aria-label="Hồ sơ"><Avatar name="Lê Văn Hùng" size={48} online /></a>
+            <a href="/profile" aria-label="Hồ sơ"><Avatar name={userName} size={48} online /></a>
           </header>
           <div className="flex flex-col gap-4 md:flex-row md:items-stretch">
             {side}
