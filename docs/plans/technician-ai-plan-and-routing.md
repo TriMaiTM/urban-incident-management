@@ -53,7 +53,7 @@ Upgrade the Technician workflow (`/technician/tasks/[id]` and `/technician/tasks
   - Pass prop cleanly through `MapBentoViewport` in `frontend/src/components/data.tsx`.
   - **Verify:** `Push-Location frontend; npx tsc --noEmit; npx eslint src/components/GoongBentoMap.tsx src/components/data.tsx; Pop-Location`.
 
-- [ ] **Step 4: Interactive AI Plan Audit & Real Routing UI (`TaskDetailScreen.tsx` & `TaskResolveScreen.tsx`)**
+- [x] **Step 4: Interactive AI Plan Audit & Real Routing UI (`TaskDetailScreen.tsx` & `TaskResolveScreen.tsx`)**
   - In `TaskDetailScreen.tsx`:
     - Hydrate ticket detail from backend on mount if `ai_classification_raw` isn't loaded yet (`hydrateTicketDetail(id)`).
     - Upgrade **"AI đề xuất"** card: show badge (`Từ AI Vision` vs `Quy chuẩn mặc định`), editable/checkable consumable materials list (inline edit, toggle, remove, add item), editable/checkable repair steps list (inline edit, toggle, remove, add step), and persist changes via `saveTechAudit`.

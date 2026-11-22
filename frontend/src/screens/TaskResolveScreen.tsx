@@ -5,8 +5,8 @@ import { ArrowLeft, Check, CheckCircle2, MapPin, Package, RotateCcw, ShieldCheck
 import { Avatar, Button, ErrorState, IconChip, PillTab, StatusPill, Toast, cn, ic } from '../components/primitives'
 import { EvidenceUploadCard, InputField, MetricBentoCard, Timeline } from '../components/data'
 import { TechnicianNav } from '../components/nav'
-import { getTask, plan, useMedia } from './technicianData'
-import { getTicket, isInitialBackendSyncDone, setStatus, shortHash, useTicketVersion } from '../data/tickets'
+import { getTask, loadTechAudit, plan, useMedia } from './technicianData'
+import { getTicket, hydrateTicketDetail, isInitialBackendSyncDone, setStatus, shortHash, useTicketVersion } from '../data/tickets'
 
 type Photo = 'empty' | 'scanning' | 'done'
 const STEPS = ['Ảnh', 'Biên bản', 'Gửi']
@@ -22,8 +22,18 @@ export default function TaskResolveScreen({ id }: { id: string }) {
   const [photo, setPhoto] = useState<Photo>('empty')
   const [meters, setMeters] = useState(task?.gpsDev ?? 12)
   const [step, setStep] = useState(0)
-  const [measure, setMeasure] = useState(p.steps.join(', '))
-  const [material, setMaterial] = useState(p.materials.join(', '))
+  const [measure, setMeasure] = useState(() => {
+    const audit = loadTechAudit(id, task?.aiSteps ?? p.steps, task?.aiMaterials ?? p.materials)
+    return audit.steps.map((s) => s.text.trim()).filter(Boolean).join('; ')
+  })
+  const [material, setMaterial] = useState(() => {
+    const audit = loadTechAudit(id, task?.aiSteps ?? p.steps, task?.aiMaterials ?? p.materials)
+    const checked = audit.materials.filter((m) => m.checked && m.text.trim()).map((m) => m.text.trim())
+    const list = checked.length > 0 ? checked : audit.materials.map((m) => m.text.trim()).filter(Boolean)
+    return list.join(', ')
+  })
+  const userEditedResolveRef = useRef(false)
+  const [hydratedVer, setHydratedVer] = useState(0)
   const [note, setNote] = useState('Đã mở lại làn đường')
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
@@ -35,13 +45,22 @@ export default function TaskResolveScreen({ id }: { id: string }) {
   const back = () => { window.location.href = `/technician/tasks/${id}` }
 
   useEffect(() => {
-    if (task) {
-      const tp = plan[task.kind]
-      setMeasure(tp.steps.join(', '))
-      setMaterial(tp.materials.join(', '))
-      setMeters(task.gpsDev ?? 12)
+    let active = true
+    void hydrateTicketDetail(id).then((hydrated) => {
+      if (!active || !hydrated || userEditedResolveRef.current) return
+      const tp = plan[hydrated.kind]
+      const audit = loadTechAudit(id, hydrated.aiSteps ?? tp.steps, hydrated.aiMaterials ?? tp.materials)
+      const nextMeasure = audit.steps.map((s) => s.text.trim()).filter(Boolean).join('; ')
+      const checked = audit.materials.filter((m) => m.checked && m.text.trim()).map((m) => m.text.trim())
+      const nextMaterial = (checked.length > 0 ? checked : audit.materials.map((m) => m.text.trim()).filter(Boolean)).join(', ')
+      if (nextMeasure) setMeasure(nextMeasure)
+      if (nextMaterial) setMaterial(nextMaterial)
+      setHydratedVer((v) => v + 1)
+    })
+    return () => {
+      active = false
     }
-  }, [task?.id, task?.kind])
+  }, [id])
 
   useEffect(() => {
     if (photo !== 'scanning') return
@@ -131,8 +150,8 @@ export default function TaskResolveScreen({ id }: { id: string }) {
   const formBlock = (
     <section className="animate-rise rounded-card bg-card p-4 shadow-card md:p-6" style={{ animationDelay: '80ms' }}>
       <div className="grid gap-4">
-        <InputField kind="textarea" height={88} label="Biện pháp" placeholder="Nhập biện pháp" value={measure} onChange={setMeasure} />
-        <InputField label="Vật tư" placeholder="Nhập vật tư" value={material} onChange={setMaterial} error={material.trim() === '' ? 'Chưa nhập vật tư' : undefined} />
+        <InputField key={`measure-${hydratedVer}`} kind="textarea" height={88} label="Biện pháp" placeholder="Nhập biện pháp" value={measure} onChange={(v) => { userEditedResolveRef.current = true; setMeasure(v) }} />
+        <InputField key={`material-${hydratedVer}`} label="Vật tư" placeholder="Nhập vật tư" value={material} onChange={(v) => { userEditedResolveRef.current = true; setMaterial(v) }} error={material.trim() === '' ? 'Chưa nhập vật tư' : undefined} />
         <InputField label="Ghi chú lưu thông" placeholder="Ghi chú lưu thông" value={note} onChange={setNote} />
       </div>
       <div className="mt-4">{sign}</div>
