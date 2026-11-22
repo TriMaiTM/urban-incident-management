@@ -35,7 +35,7 @@ Upgrade the Technician workflow (`/technician/tasks/[id]` and `/technician/tasks
 
 ## Ordered Implementation Steps
 
-- [ ] **Step 1: Extend `deepseek_vision.py` with `repair_steps` & `repair_materials` (Backend + Tests)**
+- [x] **Step 1: Extend `deepseek_vision.py` with `repair_steps` & `repair_materials` (Backend + Tests)**
   - Add category default lookup `_default_repair_plan(category_code)` matching the 6 categories.
   - Update `DeepSeekVisionResult` and `system_prompt` in `classify_incident_image()` to request `repair_steps` (3–5 short Vietnamese steps) and `repair_materials` (2–5 items with quantities).
   - Sanitize parsed lists cleanly (strip strings, cap length, fallback to `_default_repair_plan` if missing/empty) and include defaults in `_heuristic_classify` & `_analyze_image_visual_features`.

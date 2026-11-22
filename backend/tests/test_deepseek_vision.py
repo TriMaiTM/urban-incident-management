@@ -364,3 +364,111 @@ async def test_classify_custom_allowed_codes(tmp_path: Path):
     # Since ROAD_DAMAGE is not in allowed_category_codes, fallback to allowed_category_codes[0]
     assert result["category_code"] == "CUSTOM_ROAD"
     assert result["suggested_department_code"] == "CUSTOM_DEPT"
+    assert len(result["repair_steps"]) >= 3
+    assert len(result["repair_materials"]) >= 2
+
+
+@pytest.mark.asyncio
+async def test_classify_api_parses_custom_repair_plan(tmp_path: Path):
+    """Test that Vision API repair_steps and repair_materials are parsed and sanitized."""
+    img_path = _create_synthetic_image(tmp_path / "tree_plan.jpg")
+    mock_payload = {
+        "category_code": "FALLEN_TREE",
+        "priority": "HIGH",
+        "suggested_department_code": "CCX_DN",
+        "summary_vi": "Cây phượng lớn bật gốc đè lên xe ô tô",
+        "hazard_warning": "Cảnh báo đứt dây điện hạ thế gần tán cây",
+        "confidence": 0.94,
+        "repair_steps": ["  Ngắt điện khu vực ", "Cắt tỉa cành đè xe", "", "Thu dọn thân cây"],
+        "repair_materials": ["Cưa xích 2", "Xe cẩu 5 tấn"],
+    }
+    mock_response = httpx.Response(
+        status_code=200,
+        json={"choices": [{"message": {"content": json.dumps(mock_payload)}}]},
+        request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+    )
+
+    with patch.object(settings, "DEEPSEEK_API_KEY", "sk-test-key-12345"):
+        with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
+            mock_post.return_value = mock_response
+            result = await classify_incident_image(image_path=img_path, description="")
+
+    assert result["repair_steps"] == ["Ngắt điện khu vực", "Cắt tỉa cành đè xe", "Thu dọn thân cây"]
+    assert result["repair_materials"] == ["Cưa xích 2", "Xe cẩu 5 tấn"]
+
+
+@pytest.mark.asyncio
+async def test_classify_api_repair_plan_fallback_when_omitted(tmp_path: Path):
+    """Test that missing repair_steps/repair_materials safely fall back to category defaults."""
+    img_path = _create_synthetic_image(tmp_path / "flood_omitted.jpg")
+    mock_payload = {
+        "category_code": "FLOODING",
+        "priority": "HIGH",
+        "suggested_department_code": "CTN_DN",
+        "summary_vi": "Ngập cục bộ",
+        "hazard_warning": None,
+        "confidence": 0.9,
+    }
+    mock_response = httpx.Response(
+        status_code=200,
+        json={"choices": [{"message": {"content": json.dumps(mock_payload)}}]},
+        request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+    )
+
+    with patch.object(settings, "DEEPSEEK_API_KEY", "sk-test-key-12345"):
+        with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
+            mock_post.return_value = mock_response
+            result = await classify_incident_image(image_path=img_path, description="")
+
+    assert len(result["repair_steps"]) >= 3
+    assert len(result["repair_materials"]) >= 2
+
+
+@pytest.mark.asyncio
+async def test_classify_api_sanitizes_malformed_and_oversized_repair_plan(tmp_path: Path):
+    """Test edge cases: non-list, mixed non-string elements, and >6 truncation."""
+    img_path = _create_synthetic_image(tmp_path / "edge_plan.jpg")
+    mock_payload = {
+        "category_code": "ROAD_DAMAGE",
+        "priority": "NORMAL",
+        "suggested_department_code": "SGTVT_DN",
+        "summary_vi": "Ổ gà",
+        "hazard_warning": None,
+        "confidence": 0.9,
+        "repair_steps": "not-a-list",
+        "repair_materials": [123, None, "B1", "B2", {"bad": 1}, "B3", "B4", "B5", "B6", "B7"],
+    }
+    mock_response = httpx.Response(
+        status_code=200,
+        json={"choices": [{"message": {"content": json.dumps(mock_payload)}}]},
+        request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+    )
+
+    with patch.object(settings, "DEEPSEEK_API_KEY", "sk-test-key-12345"):
+        with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
+            mock_post.return_value = mock_response
+            result = await classify_incident_image(image_path=img_path, description="")
+
+    assert len(result["repair_steps"]) >= 3
+    assert result["repair_materials"] == ["B1", "B2", "B3", "B4", "B5", "B6"]
+
+
+@pytest.mark.asyncio
+async def test_classify_heuristic_and_error_fallback_include_repair_plan(tmp_path: Path):
+    """Test that direct heuristic and API error fallbacks always return repair_steps/materials."""
+    img_path = _create_synthetic_image(tmp_path / "fallback_plan.jpg")
+
+    with patch.object(settings, "DEEPSEEK_API_KEY", ""):
+        heur = await classify_incident_image(image_path=img_path, description="Đèn đường tắt")
+    assert len(heur["repair_steps"]) >= 3
+    assert len(heur["repair_materials"]) >= 2
+
+    with patch.object(settings, "DEEPSEEK_API_KEY", "sk-test-key-12345"):
+        with patch.object(
+            httpx.AsyncClient,
+            "post",
+            side_effect=httpx.TimeoutException("Timed out"),
+        ):
+            err_res = await classify_incident_image(image_path=img_path, description="")
+    assert len(err_res["repair_steps"]) >= 3
+    assert len(err_res["repair_materials"]) >= 2

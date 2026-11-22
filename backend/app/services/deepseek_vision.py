@@ -19,6 +19,74 @@ class DeepSeekVisionResult(TypedDict):
     summary_vi: str
     hazard_warning: str | None
     confidence: float
+    repair_steps: list[str]
+    repair_materials: list[str]
+
+
+_DEFAULT_REPAIR_PLANS: dict[str, tuple[list[str], list[str]]] = {
+    "ROAD_DAMAGE": (
+        ["Rào chắn làn đường và đặt biển cảnh báo", "Cắt tỉa mép, vệ sinh hố/vết nứt", "Đổ nhựa nguội hoặc bê tông và đầm nén hoàn trả"],
+        ["Nhựa nguội 4 bao", "Máy đầm cóc 1 chiếc", "Cọc tiêu cảnh báo 4 cái"],
+    ),
+    "FLOODING": (
+        ["Đặt biển cảnh báo khu vực ngập", "Khơi thông miệng thu và hố ga thoát nước", "Bố trí máy bơm hút nước đọng nếu cần"],
+        ["Máy bơm thoát nước 1 chiếc", "Biển cảnh báo 2 cái", "Bao cát chắn nước 20 bao"],
+    ),
+    "FALLEN_TREE": (
+        ["Rào chắn khu vực, đảm bảo an toàn điện gần tán cây", "Cắt nhỏ thân và cành cây chắn đường", "Thu gom cành lá và vệ sinh mặt đường"],
+        ["Cưa máy 1 chiếc", "Xe cẩu / xe tải thu gom 1 xe", "Cọc rào an toàn 6 cái"],
+    ),
+    "GARBAGE": (
+        ["Thu gom và phân loại rác thải tồn đọng", "Vận chuyển lên xe ép rác chuyên dụng", "Quét dọn, xịt rửa và phun khử mùi khu vực"],
+        ["Xe ép rác 1 xe", "Bao đựng rác cỡ lớn 30 cái", "Chổi, xẻng & dung dịch khử mùi"],
+    ),
+    "STREETLIGHT": (
+        ["Kiểm tra và ngắt nguồn tủ điều khiển chiếu sáng", "Kiểm tra đường dây hoặc thay thế bóng/bộ nguồn LED", "Đóng điện kiểm tra vận hành an toàn"],
+        ["Bóng LED chiếu sáng 1 bộ", "Xe thang nâng 1 xe", "Dây cáp & băng keo cách điện 10m"],
+    ),
+    "OTHER": (
+        ["Khảo sát và đánh giá phạm vi ảnh hưởng tại hiện trường", "Khoanh vùng đảm bảo an toàn giao thông", "Thực hiện khắc phục sự cố và ghi nhận nghiệm thu"],
+        ["Biển cảnh báo 2 cái", "Bộ dụng cụ sửa chữa cơ bản 1 bộ"],
+    ),
+}
+
+
+def _default_repair_plan(category_code: str) -> tuple[list[str], list[str]]:
+    """Return copy of default remediation steps and materials for a category."""
+    steps, mats = _DEFAULT_REPAIR_PLANS.get(category_code, _DEFAULT_REPAIR_PLANS["OTHER"])
+    return list(steps), list(mats)
+
+
+def _sanitize_str_list(raw: object, fallback: list[str], max_items: int = 6) -> list[str]:
+    """Sanitize a list of strings returned by Vision AI, falling back if empty or invalid."""
+    if not isinstance(raw, list):
+        return list(fallback)
+    cleaned = [item.strip() for item in raw if isinstance(item, str) and item.strip()]
+    return cleaned[:max_items] if cleaned else list(fallback)
+
+
+def _build_result(
+    category_code: str,
+    priority: str,
+    suggested_department_code: str,
+    summary_vi: str,
+    hazard_warning: str | None,
+    confidence: float,
+    repair_steps: list[str] | None = None,
+    repair_materials: list[str] | None = None,
+) -> DeepSeekVisionResult:
+    """Build a complete DeepSeekVisionResult including category default repair plans."""
+    def_steps, def_mats = _default_repair_plan(category_code)
+    return DeepSeekVisionResult(
+        category_code=category_code,
+        priority=priority,
+        suggested_department_code=suggested_department_code,
+        summary_vi=summary_vi,
+        hazard_warning=hazard_warning,
+        confidence=confidence,
+        repair_steps=repair_steps if repair_steps else def_steps,
+        repair_materials=repair_materials if repair_materials else def_mats,
+    )
 
 
 DEFAULT_VALID_CATEGORIES: list[str] = [
@@ -148,7 +216,7 @@ def _heuristic_classify(
             kw in desc_lower
             for kw in ["khẩn cấp", "nguy hiểm", "tai nạn", "sụt lún", "hố sâu", "nghiêm trọng"]
         )
-        return DeepSeekVisionResult(
+        return _build_result(
             category_code=cat,
             priority="HIGH" if is_urgent else "NORMAL",
             suggested_department_code=dept,
@@ -179,7 +247,7 @@ def _heuristic_classify(
             kw in desc_lower
             for kw in ["ngập sâu", "cô lập", "khẩn cấp", "nguy hiểm", "cuốn trôi"]
         )
-        return DeepSeekVisionResult(
+        return _build_result(
             category_code=cat,
             priority="HIGH" if is_urgent else "NORMAL",
             suggested_department_code=dept,
@@ -209,7 +277,7 @@ def _heuristic_classify(
             kw in desc_lower
             for kw in ["đè", "chắn ngang", "chắn đường", "đứt cáp", "nguy hiểm", "khẩn cấp"]
         )
-        return DeepSeekVisionResult(
+        return _build_result(
             category_code=cat,
             priority="HIGH" if is_urgent else "NORMAL",
             suggested_department_code=dept,
@@ -236,7 +304,7 @@ def _heuristic_classify(
     ):
         cat = "GARBAGE" if "GARBAGE" in valid_categories else fallback_category
         dept = "CMT_DN" if "CMT_DN" in valid_departments else fallback_dept
-        return DeepSeekVisionResult(
+        return _build_result(
             category_code=cat,
             priority="NORMAL",
             suggested_department_code=dept,
@@ -262,7 +330,7 @@ def _heuristic_classify(
     ):
         cat = "STREETLIGHT" if "STREETLIGHT" in valid_categories else fallback_category
         dept = "CCS_DN" if "CCS_DN" in valid_departments else fallback_dept
-        return DeepSeekVisionResult(
+        return _build_result(
             category_code=cat,
             priority="NORMAL",
             suggested_department_code=dept,
@@ -272,7 +340,7 @@ def _heuristic_classify(
         )
 
     # 6. Default fallback OTHER
-    return DeepSeekVisionResult(
+    return _build_result(
         category_code=fallback_category,
         priority=DEFAULT_FALLBACK_PRIORITY,
         suggested_department_code=fallback_dept,
@@ -310,7 +378,7 @@ def _analyze_image_visual_features(
         bright_ratio = float(np.count_nonzero(v_ch > 230)) / total_px
         if mean_v < 70 and bright_ratio > 0.002 and "STREETLIGHT" in valid_categories:
             dept = "CCS_DN" if "CCS_DN" in valid_departments else fallback_dept
-            return DeepSeekVisionResult(
+            return _build_result(
                 category_code="STREETLIGHT",
                 priority="NORMAL",
                 suggested_department_code=dept,
@@ -326,7 +394,7 @@ def _analyze_image_visual_features(
         brown_ratio = float(np.count_nonzero(brown_mask)) / total_px
         if green_ratio > 0.14 and brown_ratio > 0.06 and "FALLEN_TREE" in valid_categories:
             dept = "CCX_DN" if "CCX_DN" in valid_departments else fallback_dept
-            return DeepSeekVisionResult(
+            return _build_result(
                 category_code="FALLEN_TREE",
                 priority="HIGH",
                 suggested_department_code=dept,
@@ -346,7 +414,7 @@ def _analyze_image_visual_features(
         edge_ratio = float(np.count_nonzero(edges)) / lower_px
         if water_ratio > 0.42 and edge_ratio < 0.08 and "FLOODING" in valid_categories:
             dept = "CTN_DN" if "CTN_DN" in valid_departments else fallback_dept
-            return DeepSeekVisionResult(
+            return _build_result(
                 category_code="FLOODING",
                 priority="HIGH",
                 suggested_department_code=dept,
@@ -359,7 +427,7 @@ def _analyze_image_visual_features(
         colorful_ratio = float(np.count_nonzero(s_ch > 110)) / total_px
         if colorful_ratio > 0.25 and edge_ratio > 0.09 and "GARBAGE" in valid_categories:
             dept = "CMT_DN" if "CMT_DN" in valid_departments else fallback_dept
-            return DeepSeekVisionResult(
+            return _build_result(
                 category_code="GARBAGE",
                 priority="NORMAL",
                 suggested_department_code=dept,
@@ -371,7 +439,7 @@ def _analyze_image_visual_features(
         # 5. Road damage / pothole (asphalt grey + high fracture edge density)
         if "ROAD_DAMAGE" in valid_categories:
             dept = "SGTVT_DN" if "SGTVT_DN" in valid_departments else fallback_dept
-            return DeepSeekVisionResult(
+            return _build_result(
                 category_code="ROAD_DAMAGE",
                 priority="HIGH",
                 suggested_department_code=dept,
@@ -408,7 +476,7 @@ async def classify_incident_image(
 
     Returns:
         DeepSeekVisionResult with category_code, priority, suggested_department_code,
-        summary_vi, hazard_warning, confidence.
+        summary_vi, hazard_warning, confidence, repair_steps, repair_materials.
     """
     valid_categories = (
         list(allowed_category_codes)
@@ -481,15 +549,19 @@ async def classify_incident_image(
             "- NORMAL: Sự cố thông thường cần xử lý theo SLA chuẩn.\n"
             "- LOW: Mức độ nhẹ, ít ảnh hưởng an toàn tức thì hoặc ảnh không rõ sự cố.\n\n"
             "Lưu ý: `summary_vi` mô tả ngắn gọn (1-2 câu tiếng Việt) đúng những gì quan sát được trong ảnh; "
+            "`repair_steps` là 3-5 bước thi công cụ thể cho kỹ thuật viên hiện trường phù hợp đúng với ảnh; "
+            "`repair_materials` là 2-5 vật tư/thiết bị tiêu hao kèm số lượng ước tính; "
             "nếu ảnh không phải sự cố đô thị hoặc quá mờ, chọn category_code='OTHER', priority='LOW', confidence <= 0.5.\n\n"
-            "BẮT BUỘC chỉ trả về JSON object hợp lệ với đúng 6 trường sau:\n"
+            "BẮT BUỘC chỉ trả về JSON object hợp lệ với các trường sau:\n"
             "{\n"
             '  "category_code": "<mã danh mục từ danh sách hợp lệ>",\n'
             '  "priority": "<mức độ ưu tiên từ danh sách hợp lệ>",\n'
             '  "suggested_department_code": "<mã đơn vị tiếp nhận từ danh sách hợp lệ>",\n'
             '  "summary_vi": "<tóm tắt ngắn gọn sự cố bằng tiếng Việt>",\n'
             '  "hazard_warning": "<cảnh báo nguy cơ rủi ro hoặc null>",\n'
-            '  "confidence": <số thực từ 0.0 đến 1.0>\n'
+            '  "confidence": <số thực từ 0.0 đến 1.0>,\n'
+            '  "repair_steps": ["<bước 1>", "<bước 2>", "<bước 3>"],\n'
+            '  "repair_materials": ["<vật tư 1 + số lượng>", "<vật tư 2 + số lượng>"]\n'
             "}"
         )
 
@@ -514,7 +586,7 @@ async def classify_incident_image(
             ],
             "response_format": {"type": "json_object"},
             "temperature": 0.1,
-            "max_tokens": 500,
+            "max_tokens": 800,
         }
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=5.0)) as client:
@@ -574,13 +646,19 @@ async def classify_incident_image(
         except (TypeError, ValueError):
             confidence = 0.8
 
-        return DeepSeekVisionResult(
+        default_steps, default_materials = _default_repair_plan(category_code)
+        repair_steps = _sanitize_str_list(parsed.get("repair_steps"), default_steps)
+        repair_materials = _sanitize_str_list(parsed.get("repair_materials"), default_materials)
+
+        return _build_result(
             category_code=category_code,
             priority=priority,
             suggested_department_code=dept_code,
             summary_vi=summary_vi,
             hazard_warning=hazard_warning,
             confidence=confidence,
+            repair_steps=repair_steps,
+            repair_materials=repair_materials,
         )
 
     except httpx.HTTPStatusError as exc:
@@ -592,7 +670,7 @@ async def classify_incident_image(
             raise RuntimeError(
                 f"DeepSeek Vision API classification failed (HTTP {exc.response.status_code})"
             ) from exc
-        return DeepSeekVisionResult(
+        return _build_result(
             category_code=fallback_category,
             priority=DEFAULT_FALLBACK_PRIORITY,
             suggested_department_code=fallback_dept,
@@ -608,7 +686,7 @@ async def classify_incident_image(
         )
         if raise_on_error:
             raise RuntimeError("DeepSeek Vision API classification failed") from exc
-        return DeepSeekVisionResult(
+        return _build_result(
             category_code=fallback_category,
             priority=DEFAULT_FALLBACK_PRIORITY,
             suggested_department_code=fallback_dept,
