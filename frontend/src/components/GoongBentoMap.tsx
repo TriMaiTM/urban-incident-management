@@ -1326,21 +1326,26 @@ export default function GoongBentoMap({
       const el = document.createElement('button')
       el.type = 'button'
       el.setAttribute('aria-label', p.label || 'Ghim sự cố')
-      el.className = 'relative flex items-center justify-center cursor-pointer transition-transform hover:scale-125'
+      // Keep transform off MapLibre marker root `el` so hover never overwrites Marker translate3d!
+      el.className = 'group relative flex items-center justify-center cursor-pointer border-0 bg-transparent p-0'
 
+      const color = LEVEL_HEX[p.level] ?? '#e5251b'
       if (p.label) {
         const badge = document.createElement('span')
-        badge.style.backgroundColor = LEVEL_HEX[p.level] ?? '#111111'
-        badge.className = 'flex size-7 items-center justify-center rounded-full text-[12px] font-bold text-white shadow-card ring-4 ring-white'
+        badge.style.backgroundColor = color
+        badge.className = 'flex size-7 items-center justify-center rounded-full text-[12px] font-bold text-white shadow-card ring-4 ring-white transition-transform group-hover:scale-115'
         badge.textContent = p.label
         el.appendChild(badge)
       } else {
-        const dot = document.createElement('span')
-        dot.style.backgroundColor = LEVEL_HEX[p.level] ?? '#e5251b'
-        dot.className = isSel
-          ? 'block size-6 rounded-full shadow-card ring-4 ring-ink transition-all'
-          : 'block size-4 rounded-full shadow-card ring-4 ring-white transition-all'
-        el.appendChild(dot)
+        const wrap = document.createElement('span')
+        wrap.className = cn(
+          'block transition-transform duration-200 group-hover:scale-115',
+          isSel && 'scale-125',
+        )
+        const w = isSel ? 30 : 24
+        const h = isSel ? 38 : 32
+        wrap.innerHTML = `<svg width="${w}" height="${h}" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 3px 6px rgba(0,0,0,0.28));"><path d="M14 1C6.82 1 1 6.82 1 14C1 23.25 14 35 14 35C14 35 27 23.25 27 14C27 6.82 21.18 1 14 1Z" fill="${color}" stroke="${isSel ? '#111111' : '#ffffff'}" stroke-width="${isSel ? '2.8' : '2.2'}"/><circle cx="14" cy="14" r="4.5" fill="#ffffff"/></svg>`
+        el.appendChild(wrap)
       }
 
       if (onPinClickRef.current) {
@@ -1350,7 +1355,7 @@ export default function GoongBentoMap({
         })
       }
 
-      const marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([lng, lat]).addTo(map)
+      const marker = new maplibregl.Marker({ element: el, anchor: p.label ? 'center' : 'bottom' }).setLngLat([lng, lat]).addTo(map)
       markersRef.current.push(marker)
     })
 

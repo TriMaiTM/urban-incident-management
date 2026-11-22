@@ -6,22 +6,22 @@ import { Avatar, Button, EmptyState, ErrorState, IconChip, Skeleton, StatusPill,
 import { CompareEvidence, EvidenceUploadCard, InputField, Timeline } from '../components/data'
 import { CitizenTabBar, TopPillNav } from '../components/nav'
 import { fmtClock, useTick } from './technicianData'
-import { citizenStep, clock, deadlineOf, getTickets, gpsDeviation, levelOf, remainingSec, timesOf, useTicketVersion, type Ticket } from '../data/tickets'
+import { citizenStep, clock, deadlineOf, getTickets, gpsDeviation, hydrateTicketDetail, levelOf, remainingSec, setStatus, timesOf, useTicketVersion, type Status, type Ticket } from '../data/tickets'
 
 type Kind = 'flood' | 'road' | 'tree' | 'trash' | 'light'
 type Track = {
-  code: string; title: string; address: string; kind: Kind; level: Level
+  code: string; title: string; address: string; kind: Kind; level: Level; status: Status
   step: number; remaining: number; unit: string; ktv: string; promise: string; note: string; times: string[]; gpsDev?: number
-  imageUrl?: string; afterImageUrl?: string
+  rated?: number; imageUrl?: string; afterImageUrl?: string
 }
 const kindIcon = { flood: Droplets, road: Construction, tree: TreeDeciduous, trash: Trash2, light: Lightbulb }
 const steps = ['Tiếp nhận', 'Phân loại', 'Giao việc', 'Đang xử lý', 'Đã khắc phục']
 const noteOf = (t: Ticket) =>
   t.status === 'IN_PROGRESS' ? 'Đang xử lý tại hiện trường.' : t.status === 'REOPENED' ? 'Phiếu được mở lại để xử lý bổ sung.' : t.status === 'REJECTED' ? (t.reason ?? '') : t.note ?? ''
 const trackOf = (t: Ticket): Track => ({
-  code: t.id, title: t.title, address: t.address, kind: t.kind, level: levelOf(t), step: citizenStep(t.status), remaining: remainingSec(t),
+  code: t.id, title: t.title, address: t.address, kind: t.kind, level: levelOf(t), status: t.status, step: citizenStep(t.status), remaining: remainingSec(t),
   unit: t.unit, ktv: t.ktv ?? 'Chờ phân công', promise: `Trước ${clock(deadlineOf(t))}`, note: noteOf(t), times: timesOf(t), gpsDev: gpsDeviation(t),
-  imageUrl: t.imageUrl, afterImageUrl: t.afterImageUrl,
+  rated: t.rated, imageUrl: t.imageUrl, afterImageUrl: t.afterImageUrl,
 })
 const allTracks = () => getTickets().map(trackOf)
 
@@ -32,10 +32,15 @@ export default function TrackingScreen({ code }: { code: string }) {
   const [loading, setLoading] = useState(true)
   const [stars, setStars] = useState(0)
   const [hoverStar, setHoverStar] = useState(0)
+  const [comment, setComment] = useState('')
   const [proof, setProof] = useState<'empty' | 'scanning' | 'done'>('empty')
   const [sent, setSent] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+
+  useEffect(() => {
+    void hydrateTicketDetail(code)
+  }, [code])
 
   useEffect(() => { const t = setTimeout(() => setLoading(false), 600); return () => clearTimeout(t) }, [])
   useEffect(() => {
@@ -96,7 +101,12 @@ export default function TrackingScreen({ code }: { code: string }) {
         <p className="mt-2 text-[32px] leading-none font-bold tabular-nums md:text-[40px]">{track.code}</p>
         <div className="mt-6 flex flex-wrap items-center gap-2">
           <span className={cn('inline-flex h-8 items-center gap-2 rounded-full bg-white/15 px-4 text-[14px] font-semibold tabular-nums', !resolved && remaining < 1800 && 'animate-pulse')}>
-            <Clock size={14} {...ic} />{resolved ? 'Hoàn tất' : fmtClock(remaining)}
+            <Clock size={14} {...ic} />
+            {track.status === 'CLOSED'
+              ? 'Đã đóng phiếu'
+              : resolved
+                ? 'Đã nghiệm thu'
+                : fmtClock(remaining)}
           </span>
         </div>
       </div>
@@ -164,13 +174,39 @@ export default function TrackingScreen({ code }: { code: string }) {
     </section>
   )
 
+  const alreadyRated = track.rated !== undefined || track.status === 'CLOSED'
+  const submitFeedback = () => {
+    if (stars === 0) return
+    if (complaint) {
+      setStatus(track.code, 'REOPENED', {
+        rated: stars,
+        reason: comment.trim() || 'Công dân khiếu nại yêu cầu xử lý lại',
+      })
+      setSent(true)
+      say('Đã gửi khiếu nại và mở lại phiếu')
+    } else {
+      setStatus(track.code, 'CLOSED', {
+        rated: stars,
+        note: comment.trim() || 'Công dân xác nhận hài lòng đóng phiếu',
+      })
+      setSent(true)
+      say('Đã gửi đánh giá và đóng phiếu')
+    }
+  }
+
   const rating = (
     <section className="animate-rise rounded-card bg-card p-4 shadow-card md:p-6" style={{ animationDelay: '200ms' }}>
       <h2 className="mb-4 text-[16px] font-semibold">Đánh giá</h2>
       {!resolved ? (
         <div className="rounded-tile bg-surface"><EmptyState icon={Star} text="Mở sau khi khắc phục" /></div>
-      ) : sent ? (
-        <div className="animate-rise rounded-tile bg-surface"><EmptyState icon={Check} tone="done" text={complaint ? 'Đã gửi khiếu nại' : 'Cảm ơn bạn'} /></div>
+      ) : sent || alreadyRated ? (
+        <div className="animate-rise space-y-2 rounded-tile bg-surface p-4 text-center">
+          <EmptyState
+            icon={Check}
+            tone="done"
+            text={complaint ? 'Đã gửi khiếu nại · Đã mở lại phiếu' : `Cảm ơn bạn · Đã đóng phiếu${track.rated || stars ? ` (${track.rated || stars}★)` : ''}`}
+          />
+        </div>
       ) : (
         <>
           <div className="flex justify-center gap-2" onMouseLeave={() => setHoverStar(0)}>
@@ -192,8 +228,8 @@ export default function TrackingScreen({ code }: { code: string }) {
             </div>
           </div>
           <div className="mt-4 space-y-3">
-            <InputField kind="textarea" height={72} placeholder="Phản hồi của bạn" />
-            <Button disabled={stars === 0} icon={Send} onClick={() => { setSent(true); say(complaint ? 'Đã gửi khiếu nại' : 'Đã gửi đánh giá') }}>{complaint ? 'Gửi khiếu nại' : 'Gửi đánh giá'}</Button>
+            <InputField kind="textarea" height={72} placeholder="Phản hồi của bạn" onChange={setComment} value={comment} />
+            <Button disabled={stars === 0} icon={Send} onClick={submitFeedback}>{complaint ? 'Gửi khiếu nại' : 'Gửi đánh giá'}</Button>
           </div>
         </>
       )}

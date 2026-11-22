@@ -5,19 +5,19 @@ import { CheckCircle2, ChevronUp, Plus, Search, Siren, Users, Wrench, X } from '
 import { Button, EmptyState, ErrorState, IconChip, StatusPill, Toast, cn, ic, type Level } from '../components/primitives'
 import { IncidentListItem, InputField, MapBentoViewport, MetricBentoCard } from '../components/data'
 import { CitizenTabBar, TopPillNav } from '../components/nav'
-import { agoText, getTickets, levelOf, useTicketVersion, type Ticket } from '../data/tickets'
+import { agoText, getTickets, hydrateTicketDetail, levelOf, useTicketVersion, type Ticket } from '../data/tickets'
+import { apiVoteDuplicate } from '../lib/backend-api'
 
 export type Kind = 'road' | 'flood' | 'tree' | 'trash' | 'light'
 export type Incident = {
   code: string; title: string; address: string; district: string; time: string
-  kind: Kind; level: Level; x: number; y: number; supporters: number
+  kind: Kind; level: Level; x: number; y: number; lat: number; lng: number; supporters: number
 }
 export const kindLabel: Record<Kind, string> = { road: 'Đường', flood: 'Ngập úng', tree: 'Cây đổ', trash: 'Rác', light: 'Đèn' }
 
-// Tọa độ ghim tính theo % trên ảnh bản đồ placeholder.
 const toIncident = (t: Ticket): Incident => ({
   code: t.id, title: t.title, address: `${t.district}, Đà Nẵng`, district: t.district, time: agoText(t.submittedAt), kind: t.kind,
-  level: levelOf(t), x: t.x, y: t.y, supporters: t.supporters,
+  level: levelOf(t), x: t.x, y: t.y, lat: t.gps.lat, lng: t.gps.lng, supporters: t.supporters,
 })
 /** Sự cố công khai (không gồm phiếu bị từ chối), đọc từ nguồn dữ liệu chung. */
 export const getIncidents = (): Incident[] => getTickets().filter((t) => t.status !== 'REJECTED').map(toIncident)
@@ -89,10 +89,18 @@ export default function HomeScreen() {
   }, [])
 
   const version = useTicketVersion()
-  const all = useMemo(getIncidents, [version])
+  const all = useMemo(() => {
+    void version
+    return getIncidents()
+  }, [version])
   const stat = useMemo(() => {
+    void version
     const ts = getTickets()
-    return { fresh: ts.filter((t) => Date.now() - t.submittedAt < 86_400_000).length, working: ts.filter((t) => t.status === 'IN_PROGRESS').length, closed: ts.filter((t) => t.status === 'CLOSED').length }
+    return {
+      fresh: ts.filter((t) => ['SUBMITTED', 'TRIAGED'].includes(t.status)).length,
+      working: ts.filter((t) => ['ASSIGNED', 'IN_PROGRESS', 'REOPENED', 'RESOLVED'].includes(t.status)).length,
+      closed: ts.filter((t) => ['CONFIRMED', 'CLOSED'].includes(t.status)).length,
+    }
   }, [version])
   const list = useMemo(() => {
     if (forced === 'empty') return []
@@ -114,7 +122,21 @@ export default function HomeScreen() {
   const selected = list.find((i) => i.code === sel) ?? null
   const clearFilters = () => { setDistrict('Tất cả quận'); setKind('Tất cả loại'); setStatus('Mọi tình trạng'); setResetKey((k) => k + 1) }
   const choose = (c: string) => { setSel(c); setSheetOpen(false) }
-  const join = () => { if (!selected) return; setJoined((j) => ({ ...j, [selected.code]: (j[selected.code] ?? 0) + 1 })); setToast(true); setTimeout(() => setToast(false), 2000) }
+  const join = () => {
+    if (!selected) return
+    const targetCode = selected.code
+    if (joined[targetCode]) {
+      setToast(true)
+      setTimeout(() => setToast(false), 2000)
+      return
+    }
+    setJoined((j) => ({ ...j, [targetCode]: 1 }))
+    setToast(true)
+    setTimeout(() => setToast(false), 2000)
+    void apiVoteDuplicate(targetCode)
+      .then(() => hydrateTicketDetail(targetCode))
+      .catch(() => {})
+  }
   const goReport = () => { window.location.href = '/report' }
 
   const search = (
@@ -153,7 +175,7 @@ export default function HomeScreen() {
 
   const hero = (
     <span className="relative inline-flex">
-      <span className="pointer-events-none absolute inset-0 animate-pulse-soft rounded-full bg-accent" />
+      <span className="pointer-events-none absolute -inset-1 animate-pulse-halo rounded-full bg-accent/70 blur-md" />
       <Button variant="hero" size="lg" icon={Siren} onClick={goReport}>Báo sự cố ngay</Button>
     </span>
   )
