@@ -717,7 +717,33 @@ class IncidentAnalyzeImageOut(BaseModel):
     is_blurred: bool
     faces_detected: int = 0
     plates_detected: int = 0
+    anonymized_preview_base64: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class IncidentNoteCreateIn(BaseModel):
+    """Schema for adding a follow-up note to an incident."""
+
+    note: str = Field(..., min_length=1, max_length=1000)
+
+
+class IncidentTrustOut(BaseModel):
+    """Schema for multi-layer reporter trust score and image authenticity signals."""
+
+    incident_id: UUID
+    ticket_code: str
+    trust_score: int = Field(..., ge=0, le=100)
+    trust_level: Literal["HIGH", "MEDIUM", "LOW"]
+    reporter_total_reports: int = 0
+    reporter_verified_reports: int = 0
+    reporter_rejected_reports: int = 0
+    duplicate_image_ticket: str | None = None
+    exif_has_gps: bool = False
+    exif_gps_distance_m: int | None = None
+    exif_captured_at: str | None = None
+    is_authentic_scene: bool | None = None
+    flags: list[str] = Field(default_factory=list)
+    positives: list[str] = Field(default_factory=list)
 
 

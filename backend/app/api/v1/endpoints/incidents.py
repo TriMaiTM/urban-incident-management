@@ -58,14 +58,21 @@ from app.schemas.incident import (
     IncidentMergeDuplicateOut,
     IncidentNearbyItem,
     IncidentNearbyOut,
+    IncidentNoteCreateIn,
     IncidentOut,
     IncidentTriageIn,
+    IncidentTrustOut,
     IncidentVoteDuplicateOut,
     _extract_lat_lon,
     abbreviate_person_name,
 )
-from app.services.anonymizer import anonymize_image
-from app.services.deepseek_vision import classify_incident_image
+from app.services.ai_classifier import classify_incident_image
+from app.services.anonymizer import anonymize_image, blur_normalized_boxes
+from app.services.trust_verifier import (
+    compute_image_sha256,
+    evaluate_incident_trust,
+    extract_exif_metadata,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -341,10 +348,19 @@ async def process_incident_ai_triage(
             incident.assigned_department_id = matched_dept.id
 
         merged_raw: dict[str, object] = dict(ai_res)
+        extra_boxes = merged_raw.pop("privacy_boxes", None)
+        if isinstance(extra_boxes, list) and extra_boxes:
+            try:
+                blur_normalized_boxes(image_path, image_path, extra_boxes)
+            except Exception as blur_exc:
+                logger.warning("Failed to blur AI privacy boxes on %s: %s", image_path, blur_exc)
         if citizen_prio is not None:
             merged_raw["citizen_suggested_priority"] = citizen_prio
         if citizen_cat_code is not None:
             merged_raw["citizen_suggested_category_code"] = citizen_cat_code
+        for trust_key in ("image_sha256", "duplicate_image_ticket", "exif_meta"):
+            if trust_key in existing_raw:
+                merged_raw[trust_key] = existing_raw[trust_key]
         merged_raw["is_priority_suggested"] = (
             False if existing_raw.get("is_priority_suggested") is False else True
         )
@@ -435,15 +451,29 @@ async def analyze_incident_image(
     temp_anon = temp_dir / "anon.jpg"
 
     try:
-        with open(temp_orig, "wb") as f:
-            f.write(image_content)
+        normalized = False
+        try:
+            import io
+            from PIL import Image
+
+            with Image.open(io.BytesIO(image_content)) as pil_img:
+                rgb_img = pil_img.convert("RGB")
+                temp_orig = temp_dir / "orig.jpg"
+                rgb_img.save(temp_orig, format="JPEG", quality=92)
+                normalized = True
+        except Exception:
+            normalized = False
+
+        if not normalized:
+            with open(temp_orig, "wb") as f:
+                f.write(image_content)
 
         try:
             anon_res = anonymize_image(temp_orig, temp_anon)
         except Exception:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Không thể xử lý hình ảnh tải lên. Vui lòng chọn tệp ảnh hợp lệ.",
+                detail="Không thể xử lý hình ảnh tải lên. Vui lòng chọn tệp ảnh JPG, PNG hoặc WebP hợp lệ.",
             )
 
         cat_res = await db.execute(select(Category))
@@ -476,6 +506,34 @@ async def analyze_incident_image(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Dịch vụ phân tích ảnh AI tạm thời gián đoạn. Vui lòng tự chọn phân loại hoặc thử lại.",
             )
+
+        extra_faces = 0
+        extra_plates = 0
+        raw_privacy_boxes = ai_res.get("privacy_boxes")
+        if isinstance(raw_privacy_boxes, list) and raw_privacy_boxes and temp_anon.is_file():
+            extra_faces, extra_plates = blur_normalized_boxes(
+                temp_anon, temp_anon, raw_privacy_boxes
+            )
+
+        anonymized_preview_base64: str | None = None
+        if temp_anon.is_file():
+            import base64
+            import io
+
+            raw_anon = temp_anon.read_bytes()
+            if len(raw_anon) > 1_500_000:
+                try:
+                    from PIL import Image
+
+                    with Image.open(io.BytesIO(raw_anon)) as im:
+                        im = im.convert("RGB")
+                        im.thumbnail((960, 960))
+                        out_buf = io.BytesIO()
+                        im.save(out_buf, format="JPEG", quality=80)
+                        raw_anon = out_buf.getvalue()
+                except Exception:
+                    pass
+            anonymized_preview_base64 = "data:image/jpeg;base64," + base64.b64encode(raw_anon).decode("ascii")
     finally:
         temp_orig.unlink(missing_ok=True)
         temp_anon.unlink(missing_ok=True)
@@ -483,6 +541,8 @@ async def analyze_incident_image(
 
     prio = str(ai_res.get("priority", "NORMAL")).upper()
     sla_hours = SLA_HOURS_BY_PRIORITY.get(prio, 24)
+    total_faces = int(anon_res.get("faces_detected", 0)) + extra_faces
+    total_plates = int(anon_res.get("plates_detected", 0)) + extra_plates
 
     return IncidentAnalyzeImageOut(
         category_code=str(ai_res["category_code"]),
@@ -492,9 +552,10 @@ async def analyze_incident_image(
         hazard_warning=str(ai_res["hazard_warning"]) if ai_res.get("hazard_warning") else None,
         confidence=float(ai_res["confidence"]),
         sla_hours=sla_hours,
-        is_blurred=bool(anon_res.get("is_blurred", False)),
-        faces_detected=int(anon_res.get("faces_detected", 0)),
-        plates_detected=int(anon_res.get("plates_detected", 0)),
+        is_blurred=bool(anon_res.get("is_blurred", False)) or (extra_faces + extra_plates > 0),
+        faces_detected=total_faces,
+        plates_detected=total_plates,
+        anonymized_preview_base64=anonymized_preview_base64,
     )
 
 
@@ -618,8 +679,37 @@ async def create_incident(
         ticket_code = generate_ticket_code()
 
     # 5. Tạo bản ghi Incident (lưu priority như đề xuất, is_priority_suggested=True)
+    #    Đồng thời ghi nhận mã băm ảnh & siêu dữ liệu EXIF phục vụ chấm điểm độ tin cậy IOC
     now = datetime.now(timezone.utc)
-    initial_ai_raw: dict[str, object] = {"is_priority_suggested": True}
+    image_sha256 = compute_image_sha256(image_content)
+    exif_meta = extract_exif_metadata(
+        image_content,
+        reported_lat=latitude,
+        reported_lon=longitude,
+        now=now,
+    )
+    duplicate_image_ticket: str | None = None
+    try:
+        dup_img_stmt = (
+            select(Incident.ticket_code)
+            .where(Incident.ai_classification_raw["image_sha256"].astext == image_sha256)
+            .order_by(Incident.created_at.desc())
+            .limit(1)
+        )
+        dup_img_res = await db.execute(dup_img_stmt)
+        matched_ticket = dup_img_res.scalar_one_or_none()
+        if isinstance(matched_ticket, str) and matched_ticket:
+            duplicate_image_ticket = matched_ticket
+    except Exception:
+        duplicate_image_ticket = None
+
+    initial_ai_raw: dict[str, object] = {
+        "is_priority_suggested": True,
+        "image_sha256": image_sha256,
+        "exif_meta": dict(exif_meta),
+    }
+    if duplicate_image_ticket:
+        initial_ai_raw["duplicate_image_ticket"] = duplicate_image_ticket
     if clean_priority is not None:
         initial_ai_raw["citizen_suggested_priority"] = clean_priority
     if clean_category_code is not None:
@@ -1910,6 +2000,218 @@ async def get_incidents_analytics_summary(
         satisfaction_score=satisfaction_score,
         completion_rate_by_district=completion_rate_by_district,
     )
+
+
+@router.get(
+    "/analytics/export",
+    summary="Xuất báo cáo thống kê sự cố định dạng CSV (UTF-8 BOM cho Excel)",
+)
+async def export_incidents_csv(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles(["DISPATCHER", "ADMIN"])),
+):
+    """Xuất danh sách sự cố hiện trường ra tệp CSV hỗ trợ mở trực tiếp trên Excel không lỗi font tiếng Việt."""
+    import csv
+    import io
+    from fastapi.responses import Response
+
+    stmt = (
+        select(Incident)
+        .options(selectinload(Incident.category), selectinload(Incident.assigned_department))
+        .order_by(Incident.created_at.desc())
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "Ma_Phieu",
+            "Tieu_De",
+            "Danh_Muc",
+            "Muc_Do",
+            "Trang_Thai",
+            "Quan_Huyen",
+            "Dia_Chi",
+            "Don_Vi_Xu_Ly",
+            "Ngay_Tao",
+            "Han_SLA",
+        ]
+    )
+    for inc in rows:
+        writer.writerow(
+            [
+                inc.incident_code if hasattr(inc, "incident_code") else inc.ticket_code,
+                inc.title,
+                inc.category.name if inc.category else "",
+                inc.priority,
+                inc.status,
+                inc.district or "",
+                inc.address_text or "",
+                inc.assigned_department.name if inc.assigned_department else "",
+                inc.created_at.isoformat() if inc.created_at else "",
+                inc.sla_due_at.isoformat() if inc.sla_due_at else "",
+            ]
+        )
+
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="danang_incidents_report.csv"'},
+    )
+
+
+@router.get(
+    "/{id_or_code}/trust",
+    response_model=IncidentTrustOut,
+    summary="Đánh giá độ tin cậy người báo cáo & xác thực ảnh hiện trường (DISPATCHER, ADMIN)",
+)
+async def get_incident_trust(
+    id_or_code: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles(["DISPATCHER", "ADMIN"])),
+) -> IncidentTrustOut:
+    """Tổng hợp điểm tin cậy (0-100) từ lịch sử người gửi, EXIF ảnh, trùng ảnh và đánh giá AI."""
+    incident = await _resolve_incident(db, id_or_code, load_relations=False)
+    if not incident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Không tìm thấy sự cố '{id_or_code}'.",
+        )
+
+    total_reports = 0
+    verified_reports = 0
+    rejected_reports = 0
+    verified_statuses = {"TRIAGED", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "CONFIRMED", "CLOSED"}
+
+    if incident.citizen_id is not None or (incident.citizen_contact and incident.citizen_contact.strip()):
+        filters = []
+        if incident.citizen_id is not None:
+            filters.append(Incident.citizen_id == incident.citizen_id)
+        if incident.citizen_contact and incident.citizen_contact.strip():
+            filters.append(Incident.citizen_contact == incident.citizen_contact.strip())
+
+        hist_stmt = select(Incident.status).where(Incident.id != incident.id, or_(*filters))
+        statuses = list((await db.execute(hist_stmt)).scalars().all())
+        total_reports = len(statuses)
+        verified_reports = sum(1 for st in statuses if st in verified_statuses)
+        rejected_reports = sum(1 for st in statuses if st == "REJECTED")
+
+    raw_ai = incident.ai_classification_raw if isinstance(incident.ai_classification_raw, dict) else {}
+    exif_meta = raw_ai.get("exif_meta") if isinstance(raw_ai.get("exif_meta"), dict) else None
+    dup_ticket = (
+        str(raw_ai["duplicate_image_ticket"])
+        if raw_ai.get("duplicate_image_ticket")
+        else None
+    )
+    is_auth_raw = raw_ai.get("is_authentic_scene")
+    is_authentic_scene = is_auth_raw if isinstance(is_auth_raw, bool) else None
+    auth_note = str(raw_ai["authenticity_note"]) if raw_ai.get("authenticity_note") else None
+
+    result = evaluate_incident_trust(
+        reporter_total_reports=total_reports,
+        reporter_verified_reports=verified_reports,
+        reporter_rejected_reports=rejected_reports,
+        duplicate_count=int(incident.duplicate_count or 0),
+        exif_meta=exif_meta,
+        duplicate_image_ticket=dup_ticket,
+        is_authentic_scene=is_authentic_scene,
+        authenticity_note=auth_note,
+    )
+    return IncidentTrustOut(
+        incident_id=incident.id,
+        ticket_code=incident.ticket_code,
+        **result,
+    )
+
+
+@router.post(
+    "/{id_or_code}/notes",
+    response_model=IncidentDetailOut,
+    summary="Công dân hoặc Điều phối viên gửi ghi chú bổ sung cho sự cố",
+)
+async def add_incident_note(
+    id_or_code: str,
+    body: IncidentNoteCreateIn,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> IncidentDetailOut:
+    """Lưu ghi chú bổ sung vào incident_history để công dân và IOC trao đổi xuyên suốt."""
+    incident = await _resolve_incident(db, id_or_code, load_relations=False)
+    if not incident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Không tìm thấy sự cố '{id_or_code}'.",
+        )
+
+    if current_user.role not in ("ADMIN", "DISPATCHER") and incident.citizen_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bạn không có quyền gửi ghi chú cho sự cố này.",
+        )
+
+    history_entry = IncidentHistory(
+        incident_id=incident.id,
+        actor_id=current_user.id,
+        from_status=incident.status,
+        to_status=incident.status,
+        note=body.note.strip(),
+    )
+    db.add(history_entry)
+    await db.commit()
+
+    refreshed = await _resolve_incident(db, incident.id, load_relations=True)
+    detail_out = IncidentDetailOut.model_validate(refreshed)
+    return _apply_incident_detail_privacy(detail_out, current_user, mask_contact_and_media=True)
+
+
+@router.post(
+    "/{id_or_code}/cancel",
+    response_model=IncidentDetailOut,
+    summary="Công dân tự hủy phản ánh khi đang ở trạng thái Mới tiếp nhận (SUBMITTED)",
+)
+async def cancel_incident(
+    id_or_code: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> IncidentDetailOut:
+    """Cho phép chủ phiếu (hoặc ADMIN) hủy phản ánh trước khi được phân loại/xử lý."""
+    incident = await _resolve_incident(db, id_or_code, load_relations=False)
+    if not incident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Không tìm thấy sự cố '{id_or_code}'.",
+        )
+
+    if current_user.role != "ADMIN" and incident.citizen_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bạn chỉ có thể hủy phản ánh do chính mình gửi.",
+        )
+
+    if incident.status != "SUBMITTED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Chỉ có thể hủy phản ánh khi đang ở trạng thái Mới tiếp nhận.",
+        )
+
+    incident.status = "REJECTED"
+    db.add(incident)
+    db.add(
+        IncidentHistory(
+            incident_id=incident.id,
+            actor_id=current_user.id,
+            from_status="SUBMITTED",
+            to_status="REJECTED",
+            note="Công dân tự hủy phản ánh",
+        )
+    )
+    await db.commit()
+
+    refreshed = await _resolve_incident(db, incident.id, load_relations=True)
+    detail_out = IncidentDetailOut.model_validate(refreshed)
+    return _apply_incident_detail_privacy(detail_out, current_user, mask_contact_and_media=True)
 
 
 @router.get(

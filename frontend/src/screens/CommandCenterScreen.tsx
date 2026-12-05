@@ -1,12 +1,12 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Clock, Construction, Droplets, Lightbulb, Sparkles, Trash2, TreeDeciduous, Truck, Users, Wrench } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, Construction, Droplets, Lightbulb, ShieldAlert, ShieldCheck, Sparkles, Trash2, TreeDeciduous, Truck, Users, Wrench } from 'lucide-react'
 import { Avatar, Button, HeaderStat, EmptyState, IconChip, Skeleton, StatusPill, Toast, cn, ic, type Level } from '../components/primitives'
 import { EvidenceUploadCard, IncidentListItem, InputField, MapBentoViewport, MetricBentoCard } from '../components/data'
 import { DispatcherRail } from '../components/nav'
 import { DEMO_ID, agoText, getTickets, remainingSec, resetTickets, setStatus, useTicketVersion, type Ticket as DataTicket } from '../data/tickets'
-import { apiMergeDuplicate } from '../lib/backend-api'
+import { apiGetIncidentTrust, apiMergeDuplicate, type ApiIncidentTrustOut } from '../lib/backend-api'
 
 type Kind = 'road' | 'flood' | 'tree' | 'trash' | 'light'
 type Ticket = {
@@ -65,6 +65,8 @@ export default function CommandCenterScreen() {
   const [busy, setBusy] = useState(false)
   const [edits, setEdits] = useState<Record<string, { kind?: Kind; level?: Level; unit?: string }>>({})
   const [fixed, setFixed] = useState<string[]>([])
+  const [trust, setTrust] = useState<ApiIncidentTrustOut | null>(null)
+  const [trustLoading, setTrustLoading] = useState(false)
   const [toast, setToast] = useState<null | { kind: 'success' | 'error' | 'info'; text: string }>(null)
   const timer = useRef<number | undefined>(undefined)
 
@@ -101,6 +103,27 @@ export default function CommandCenterScreen() {
   )
   const active = queue.filter((t) => !leaving.includes(t.id))
   const cur = active.find((t) => t.id === sel) ?? active[0]
+  useEffect(() => {
+    if (!cur?.id) {
+      setTrust(null)
+      return
+    }
+    let activeReq = true
+    setTrustLoading(true)
+    apiGetIncidentTrust(cur.id)
+      .then((res) => {
+        if (activeReq) setTrust(res)
+      })
+      .catch(() => {
+        if (activeReq) setTrust(null)
+      })
+      .finally(() => {
+        if (activeReq) setTrustLoading(false)
+      })
+    return () => {
+      activeReq = false
+    }
+  }, [cur?.id])
   const dup = cur ? active.find((t) => t.id !== cur.id && meters(cur, t) <= 50) : undefined
   const soon = active.filter((t) => t.remaining < 1800).length
   const others = cur ? active.filter((t) => t.id !== cur.id) : []
@@ -131,10 +154,15 @@ export default function CommandCenterScreen() {
     if (!cur || !dup) return
     const keep = cur.id
     const dupId = dup.id
-    apiMergeDuplicate(keep, dupId).catch(() => {})
-    remove(dupId, () => setRemoved((l) => [...l, dupId]))
-    setExtras((e) => ({ ...e, [keep]: (e[keep] ?? 0) + 1 }))
-    show('success', 'Đã gộp phiếu')
+    apiMergeDuplicate(keep, dupId)
+      .then(() => {
+        remove(dupId, () => setRemoved((l) => [...l, dupId]))
+        setExtras((e) => ({ ...e, [keep]: (e[keep] ?? 0) + 1 }))
+        show('success', 'Đã gộp phiếu')
+      })
+      .catch((err) => {
+        show('error', err instanceof Error ? err.message : 'Không thể gộp phiếu trùng lặp')
+      })
   }
   const edit = (patch: { kind?: Kind; level?: Level; unit?: string }) => cur && setEdits((e) => ({ ...e, [cur.id]: { ...e[cur.id], ...patch } }))
   const reload = () => { setRemoved([]); setExtras({}); setEdits({}); setFixed([]); resetTickets(); setSel(DEMO_ID) }
@@ -263,6 +291,70 @@ export default function CommandCenterScreen() {
                           <span className={chip}><IconChip icon={Users} size={32} />{unit}</span>
                         </div>
                         <InputField key={cur.id + unit} pill kind="select" placeholder="Chọn đơn vị" value={unit} options={units} onChange={(v) => edit({ unit: v })} />
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="rounded-card bg-card p-4 shadow-card">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-[14px] font-semibold">
+                        {trust?.trust_level === 'LOW' ? (
+                          <ShieldAlert size={16} {...ic} className="text-urgent" />
+                        ) : (
+                          <ShieldCheck
+                            size={16}
+                            {...ic}
+                            className={trust?.trust_level === 'MEDIUM' ? 'text-high' : 'text-done'}
+                          />
+                        )}
+                        Độ tin cậy phản ánh
+                      </span>
+                      {trustLoading ? (
+                        <Skeleton className="h-6 w-20 rounded-full" />
+                      ) : trust ? (
+                        <span
+                          className={cn(
+                            'inline-flex h-6 items-center rounded-full px-2.5 text-[12px] font-semibold tabular-nums',
+                            trust.trust_level === 'HIGH'
+                              ? 'bg-done/10 text-done'
+                              : trust.trust_level === 'MEDIUM'
+                                ? 'bg-high/15 text-high'
+                                : 'bg-urgent/10 text-urgent',
+                          )}
+                        >
+                          {trust.trust_level === 'HIGH'
+                            ? 'Tin cậy cao'
+                            : trust.trust_level === 'MEDIUM'
+                              ? 'Cần kiểm tra'
+                              : 'Cảnh báo spam'}{' '}
+                          · {trust.trust_score}/100
+                        </span>
+                      ) : (
+                        <span className="text-[12px] text-muted">Chưa có dữ liệu</span>
+                      )}
+                    </div>
+                    {trust && (
+                      <div className="mt-2.5 space-y-1.5 text-[12px]">
+                        <p className="text-muted">
+                          Lịch sử người gửi: <span className="font-semibold text-ink">{trust.reporter_verified_reports}/{trust.reporter_total_reports}</span> hợp lệ
+                          {trust.reporter_rejected_reports > 0 && (
+                            <span className="ml-1 font-semibold text-urgent">
+                              ({trust.reporter_rejected_reports} bị từ chối)
+                            </span>
+                          )}
+                        </p>
+                        {trust.flags.map((flag) => (
+                          <p key={flag} className="flex items-start gap-1.5 font-medium text-urgent">
+                            <AlertTriangle size={13} {...ic} className="mt-0.5 shrink-0" />
+                            <span>{flag}</span>
+                          </p>
+                        ))}
+                        {trust.positives.slice(0, 2).map((pos) => (
+                          <p key={pos} className="flex items-start gap-1.5 text-done">
+                            <CheckCircle2 size={13} {...ic} className="mt-0.5 shrink-0" />
+                            <span>{pos}</span>
+                          </p>
+                        ))}
                       </div>
                     )}
                   </section>
