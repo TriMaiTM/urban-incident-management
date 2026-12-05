@@ -754,6 +754,32 @@
         }
       }
     },
+    "/api/v1/departments/field-units": {
+      "get": {
+        "tags": [
+          "Departments & Agencies"
+        ],
+        "summary": "Lấy danh sách đội cơ động hiện trường từ dữ liệu đơn vị & phiếu thật",
+        "description": "Tổng hợp trạng thái thực tế của từng đơn vị dựa trên kỹ thuật viên và số phiếu đang xử lý.",
+        "operationId": "get_field_units_api_v1_departments_field_units_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FieldUnitOut"
+                  },
+                  "type": "array",
+                  "title": "Response Get Field Units Api V1 Departments Field Units Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/departments": {
       "get": {
         "tags": [
@@ -1769,6 +1795,185 @@
         }
       }
     },
+    "/api/v1/incidents/analytics/export": {
+      "get": {
+        "tags": [
+          "Incidents & Field Reports"
+        ],
+        "summary": "Xuất báo cáo thống kê sự cố định dạng CSV (UTF-8 BOM cho Excel)",
+        "description": "Xuất danh sách sự cố hiện trường ra tệp CSV hỗ trợ mở trực tiếp trên Excel không lỗi font tiếng Việt.",
+        "operationId": "export_incidents_csv_api_v1_incidents_analytics_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/incidents/{id_or_code}/trust": {
+      "get": {
+        "tags": [
+          "Incidents & Field Reports"
+        ],
+        "summary": "Đánh giá độ tin cậy người báo cáo & xác thực ảnh hiện trường (DISPATCHER, ADMIN)",
+        "description": "Tổng hợp điểm tin cậy (0-100) từ lịch sử người gửi, EXIF ảnh, trùng ảnh và đánh giá AI.",
+        "operationId": "get_incident_trust_api_v1_incidents__id_or_code__trust_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id Or Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentTrustOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/incidents/{id_or_code}/notes": {
+      "post": {
+        "tags": [
+          "Incidents & Field Reports"
+        ],
+        "summary": "Công dân hoặc Điều phối viên gửi ghi chú bổ sung cho sự cố",
+        "description": "Lưu ghi chú bổ sung vào incident_history để công dân và IOC trao đổi xuyên suốt.",
+        "operationId": "add_incident_note_api_v1_incidents__id_or_code__notes_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id Or Code"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentNoteCreateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/incidents/{id_or_code}/cancel": {
+      "post": {
+        "tags": [
+          "Incidents & Field Reports"
+        ],
+        "summary": "Công dân tự hủy phản ánh khi đang ở trạng thái Mới tiếp nhận (SUBMITTED)",
+        "description": "Cho phép chủ phiếu (hoặc ADMIN) hủy phản ánh trước khi được phân loại/xử lý.",
+        "operationId": "cancel_incident_api_v1_incidents__id_or_code__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id Or Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/incidents/{id_or_code}": {
       "get": {
         "tags": [
@@ -1815,6 +2020,188 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/rewards/catalog": {
+      "get": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "Danh mục phần thưởng & voucher công dân số Đà Nẵng",
+        "operationId": "get_reward_catalog_api_v1_rewards_catalog_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RewardCatalogItemOut"
+                  },
+                  "type": "array",
+                  "title": "Response Get Reward Catalog Api V1 Rewards Catalog Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rewards/leaderboard": {
+      "get": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "Bảng xếp hạng tuyên dương Công dân số Đà Nẵng (tuân thủ NĐ13)",
+        "operationId": "get_leaderboard_api_v1_rewards_leaderboard_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "month",
+                "quarter",
+                "all"
+              ],
+              "type": "string",
+              "description": "Khoảng thời gian xếp hạng",
+              "default": "all",
+              "title": "Period"
+            },
+            "description": "Khoảng thời gian xếp hạng"
+          },
+          {
+            "name": "district",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Lọc theo quận/huyện tại Đà Nẵng",
+              "title": "District"
+            },
+            "description": "Lọc theo quận/huyện tại Đà Nẵng"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rewards/me": {
+      "get": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "Xem điểm vinh danh, điểm khả dụng, danh hiệu và lịch sử đổi thưởng cá nhân",
+        "operationId": "get_my_rewards_api_v1_rewards_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRewardsSummaryOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/rewards/redeem": {
+      "post": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "Đổi điểm khả dụng lấy phần thưởng / voucher / giấy chứng nhận",
+        "operationId": "redeem_reward_api_v1_rewards_redeem_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RewardRedeemIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewardRedemptionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/audit-logs": {
@@ -2096,6 +2483,25 @@
         ],
         "summary": "Ping",
         "operationId": "ping_api_v1_ping_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health/integrations": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Kiểm tra trạng thái thực tế của AI Vision, PostGIS/Goong Maps và Messenger Webhook",
+        "operationId": "integrations_health_api_v1_health_integrations_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2937,6 +3343,51 @@
         "title": "CategoryUpdateIn",
         "description": "Schema for admin updating category configuration and SLA."
       },
+      "CitizenTierOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "min_points": {
+            "type": "integer",
+            "title": "Min Points"
+          },
+          "next_tier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Tier Name"
+          },
+          "next_tier_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Tier Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "min_points"
+        ],
+        "title": "CitizenTierOut"
+      },
       "DepartmentCreateIn": {
         "properties": {
           "code": {
@@ -3327,6 +3778,86 @@
         "title": "FacebookWebhookPayload",
         "description": "Root payload sent by Meta Graph API Webhooks for Facebook Messenger."
       },
+      "FieldUnitOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "moving",
+              "working"
+            ],
+            "title": "Status"
+          },
+          "lng": {
+            "type": "number",
+            "title": "Lng"
+          },
+          "lat": {
+            "type": "number",
+            "title": "Lat"
+          },
+          "crew_count": {
+            "type": "integer",
+            "title": "Crew Count"
+          },
+          "active_incidents": {
+            "type": "integer",
+            "title": "Active Incidents"
+          },
+          "in_progress_incidents": {
+            "type": "integer",
+            "title": "In Progress Incidents"
+          },
+          "contact_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Phone"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "department_id",
+          "code",
+          "name",
+          "status",
+          "lng",
+          "lat",
+          "crew_count",
+          "active_incidents",
+          "in_progress_incidents",
+          "note"
+        ],
+        "title": "FieldUnitOut"
+      },
       "GoogleLoginIn": {
         "properties": {
           "id_token": {
@@ -3470,6 +4001,17 @@
             "type": "integer",
             "title": "Plates Detected",
             "default": 0
+          },
+          "anonymized_preview_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anonymized Preview Base64"
           }
         },
         "type": "object",
@@ -4438,6 +4980,22 @@
         "title": "IncidentNearbyOut",
         "description": "Response containing list of nearby incidents within threshold radius."
       },
+      "IncidentNoteCreateIn": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "title": "IncidentNoteCreateIn",
+        "description": "Schema for adding a follow-up note to an incident."
+      },
       "IncidentOut": {
         "properties": {
           "id": {
@@ -4654,6 +5212,121 @@
         "title": "IncidentTriageIn",
         "description": "Schema for dispatcher triage and classification."
       },
+      "IncidentTrustOut": {
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Incident Id"
+          },
+          "ticket_code": {
+            "type": "string",
+            "title": "Ticket Code"
+          },
+          "trust_score": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Trust Score"
+          },
+          "trust_level": {
+            "type": "string",
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW"
+            ],
+            "title": "Trust Level"
+          },
+          "reporter_total_reports": {
+            "type": "integer",
+            "title": "Reporter Total Reports",
+            "default": 0
+          },
+          "reporter_verified_reports": {
+            "type": "integer",
+            "title": "Reporter Verified Reports",
+            "default": 0
+          },
+          "reporter_rejected_reports": {
+            "type": "integer",
+            "title": "Reporter Rejected Reports",
+            "default": 0
+          },
+          "duplicate_image_ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Image Ticket"
+          },
+          "exif_has_gps": {
+            "type": "boolean",
+            "title": "Exif Has Gps",
+            "default": false
+          },
+          "exif_gps_distance_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exif Gps Distance M"
+          },
+          "exif_captured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exif Captured At"
+          },
+          "is_authentic_scene": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Authentic Scene"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Flags"
+          },
+          "positives": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Positives"
+          }
+        },
+        "type": "object",
+        "required": [
+          "incident_id",
+          "ticket_code",
+          "trust_score",
+          "trust_level"
+        ],
+        "title": "IncidentTrustOut",
+        "description": "Schema for multi-layer reporter trust score and image authenticity signals."
+      },
       "IncidentVoteDuplicateOut": {
         "properties": {
           "incident_id": {
@@ -4683,6 +5356,128 @@
         ],
         "title": "IncidentVoteDuplicateOut",
         "description": "Response schema after voting duplicate for an incident."
+      },
+      "LeaderboardEntryOut": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "tier_code": {
+            "type": "string",
+            "title": "Tier Code"
+          },
+          "tier_name": {
+            "type": "string",
+            "title": "Tier Name"
+          },
+          "verified_reports": {
+            "type": "integer",
+            "title": "Verified Reports"
+          },
+          "rejected_reports": {
+            "type": "integer",
+            "title": "Rejected Reports"
+          },
+          "accuracy_rate": {
+            "type": "number",
+            "title": "Accuracy Rate"
+          },
+          "lifetime_points": {
+            "type": "integer",
+            "title": "Lifetime Points"
+          },
+          "top_district": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top District"
+          },
+          "is_current_user": {
+            "type": "boolean",
+            "title": "Is Current User",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "user_id",
+          "display_name",
+          "tier_code",
+          "tier_name",
+          "verified_reports",
+          "rejected_reports",
+          "accuracy_rate",
+          "lifetime_points"
+        ],
+        "title": "LeaderboardEntryOut"
+      },
+      "LeaderboardOut": {
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": [
+              "month",
+              "quarter",
+              "all"
+            ],
+            "title": "Period"
+          },
+          "district": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "District"
+          },
+          "total_contributors": {
+            "type": "integer",
+            "title": "Total Contributors"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardEntryOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "current_user_entry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardEntryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "period",
+          "total_contributors",
+          "items"
+        ],
+        "title": "LeaderboardOut"
       },
       "LocationValidateIn": {
         "properties": {
@@ -4751,6 +5546,84 @@
           "message"
         ],
         "title": "LocationValidateOut"
+      },
+      "MyRewardsSummaryOut": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "lifetime_points": {
+            "type": "integer",
+            "title": "Lifetime Points"
+          },
+          "available_points": {
+            "type": "integer",
+            "title": "Available Points"
+          },
+          "total_redeemed_points": {
+            "type": "integer",
+            "title": "Total Redeemed Points"
+          },
+          "verified_reports": {
+            "type": "integer",
+            "title": "Verified Reports"
+          },
+          "rejected_reports": {
+            "type": "integer",
+            "title": "Rejected Reports"
+          },
+          "accuracy_rate": {
+            "type": "number",
+            "title": "Accuracy Rate"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/CitizenTierOut"
+          },
+          "ledger": {
+            "items": {
+              "$ref": "#/components/schemas/PointLedgerItemOut"
+            },
+            "type": "array",
+            "title": "Ledger"
+          },
+          "redemptions": {
+            "items": {
+              "$ref": "#/components/schemas/RewardRedemptionOut"
+            },
+            "type": "array",
+            "title": "Redemptions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "full_name",
+          "lifetime_points",
+          "available_points",
+          "total_redeemed_points",
+          "verified_reports",
+          "rejected_reports",
+          "accuracy_rate",
+          "tier"
+        ],
+        "title": "MyRewardsSummaryOut"
       },
       "Open311CreateRequestIn": {
         "properties": {
@@ -5137,6 +6010,157 @@
           "new_password"
         ],
         "title": "PasswordChangeIn"
+      },
+      "PointLedgerItemOut": {
+        "properties": {
+          "ticket_code": {
+            "type": "string",
+            "title": "Ticket Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "points": {
+            "type": "integer",
+            "title": "Points"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket_code",
+          "title",
+          "status",
+          "points",
+          "reasons"
+        ],
+        "title": "PointLedgerItemOut"
+      },
+      "RewardCatalogItemOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "points_cost": {
+            "type": "integer",
+            "title": "Points Cost"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "is_printable_certificate": {
+            "type": "boolean",
+            "title": "Is Printable Certificate",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "description",
+          "points_cost",
+          "category"
+        ],
+        "title": "RewardCatalogItemOut"
+      },
+      "RewardRedeemIn": {
+        "properties": {
+          "reward_code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Reward Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reward_code"
+        ],
+        "title": "RewardRedeemIn"
+      },
+      "RewardRedemptionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "reward_code": {
+            "type": "string",
+            "title": "Reward Code"
+          },
+          "reward_name": {
+            "type": "string",
+            "title": "Reward Name"
+          },
+          "points_cost": {
+            "type": "integer",
+            "title": "Points Cost"
+          },
+          "voucher_code": {
+            "type": "string",
+            "title": "Voucher Code"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "reward_code",
+          "reward_name",
+          "points_cost",
+          "voucher_code",
+          "status",
+          "created_at"
+        ],
+        "title": "RewardRedemptionOut"
       },
       "TokenOut": {
         "properties": {
@@ -5539,6 +6563,25 @@
               }
             ],
             "title": "Is Active"
+          },
+          "geojson_geometry": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Geojson Geometry",
+            "description": "Cập nhật hình học đa giác ranh giới mới (GeoJSON Polygon hoặc MultiPolygon, WGS84 SRID 4326)"
+          },
+          "sync_adjacent": {
+            "type": "boolean",
+            "title": "Sync Adjacent",
+            "description": "Tự động đồng bộ ranh giới các quận/huyện giáp ranh (cắt chồng lấn & lấp khoảng hở)",
+            "default": false
           }
         },
         "type": "object",

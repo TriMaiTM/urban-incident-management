@@ -7,7 +7,7 @@
 
 export const API_BASE_URL =
   (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_API_URL
-    ? process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, '')
+    ? process.env.NEXT_PUBLIC_API_URL.replace(/\/api\/v1\/?$/, '').replace(/\/$/, '')
     : '') || 'http://localhost:8000'
 
 const TOKEN_KEY = 'urbana.token'
@@ -147,6 +147,7 @@ export interface ApiAnalyzeImageOut {
   is_blurred: boolean
   faces_detected: number
   plates_detected: number
+  anonymized_preview_base64?: string | null
 }
 
 export interface ApiNearbyItem {
@@ -686,7 +687,181 @@ export async function apiSubmitIncidentFeedback(
   )
 }
 
+export interface ApiIncidentTrustOut {
+  incident_id: string
+  ticket_code: string
+  trust_score: number
+  trust_level: 'HIGH' | 'MEDIUM' | 'LOW'
+  reporter_total_reports: number
+  reporter_verified_reports: number
+  reporter_rejected_reports: number
+  duplicate_image_ticket: string | null
+  exif_has_gps: boolean
+  exif_gps_distance_m: number | null
+  exif_captured_at: string | null
+  is_authentic_scene: boolean | null
+  flags: string[]
+  positives: string[]
+}
+
+export async function apiGetIncidentTrust(idOrCode: string): Promise<ApiIncidentTrustOut> {
+  return requestJson<ApiIncidentTrustOut>(
+    `/api/v1/incidents/${encodeURIComponent(idOrCode)}/trust`,
+  )
+}
+
+export async function apiAddIncidentNote(
+  idOrCode: string,
+  note: string,
+): Promise<ApiIncidentDetailOut> {
+  return requestJson<ApiIncidentDetailOut>(
+    `/api/v1/incidents/${encodeURIComponent(idOrCode)}/notes`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    },
+  )
+}
+
+export async function apiCancelIncident(idOrCode: string): Promise<ApiIncidentDetailOut> {
+  return requestJson<ApiIncidentDetailOut>(
+    `/api/v1/incidents/${encodeURIComponent(idOrCode)}/cancel`,
+    {
+      method: 'POST',
+    },
+  )
+}
+
 /* ==================== Analytics, Zones, Admin & Open311 ==================== */
+
+export interface ApiIntegrationsHealthOut {
+  db_latency_ms: number
+  ai_vision: {
+    status: 'ok' | 'slow' | 'down'
+    provider: string
+    model: string
+    configured: boolean
+    summary: string
+  }
+  gis_maps: {
+    status: 'ok' | 'slow' | 'down'
+    postgis_ok: boolean
+    active_zones: number
+    goong_configured: boolean
+    summary: string
+  }
+  messenger: {
+    status: 'ok' | 'slow' | 'down'
+    configured: boolean
+    summary: string
+  }
+}
+
+export interface ApiCitizenTierOut {
+  code: string
+  name: string
+  min_points: number
+  next_tier_name: string | null
+  next_tier_points: number | null
+}
+
+export interface ApiRewardCatalogItemOut {
+  code: string
+  name: string
+  description: string
+  points_cost: number
+  category: string
+  is_printable_certificate: boolean
+}
+
+export interface ApiRewardRedemptionOut {
+  id: string
+  user_id: string
+  reward_code: string
+  reward_name: string
+  points_cost: number
+  voucher_code: string
+  status: string
+  created_at: string
+}
+
+export interface ApiPointLedgerItemOut {
+  ticket_code: string
+  title: string
+  status: string
+  points: number
+  reasons: string[]
+  created_at: string | null
+}
+
+export interface ApiMyRewardsSummaryOut {
+  user_id: string
+  full_name: string
+  lifetime_points: number
+  available_points: number
+  total_redeemed_points: number
+  verified_reports: number
+  rejected_reports: number
+  accuracy_rate: number
+  rank: number | null
+  tier: ApiCitizenTierOut
+  ledger: ApiPointLedgerItemOut[]
+  redemptions: ApiRewardRedemptionOut[]
+}
+
+export interface ApiLeaderboardEntryOut {
+  rank: number
+  user_id: string
+  display_name: string
+  tier_code: string
+  tier_name: string
+  verified_reports: number
+  rejected_reports: number
+  accuracy_rate: number
+  lifetime_points: number
+  top_district: string | null
+  is_current_user: boolean
+}
+
+export interface ApiLeaderboardOut {
+  period: 'month' | 'quarter' | 'all'
+  district: string | null
+  total_contributors: number
+  items: ApiLeaderboardEntryOut[]
+  current_user_entry: ApiLeaderboardEntryOut | null
+}
+
+export async function apiGetRewardCatalog(): Promise<ApiRewardCatalogItemOut[]> {
+  return requestJson<ApiRewardCatalogItemOut[]>('/api/v1/rewards/catalog')
+}
+
+export async function apiGetLeaderboard(params?: {
+  period?: 'month' | 'quarter' | 'all'
+  district?: string
+  limit?: number
+}): Promise<ApiLeaderboardOut> {
+  const sp = new URLSearchParams()
+  if (params?.period) sp.set('period', params.period)
+  if (params?.district && params.district !== 'Tất cả') sp.set('district', params.district)
+  if (params?.limit) sp.set('limit', String(params.limit))
+  const qs = sp.toString()
+  return requestJson<ApiLeaderboardOut>(`/api/v1/rewards/leaderboard${qs ? `?${qs}` : ''}`)
+}
+
+export async function apiGetMyRewards(): Promise<ApiMyRewardsSummaryOut> {
+  return requestJson<ApiMyRewardsSummaryOut>('/api/v1/rewards/me')
+}
+
+export async function apiRedeemReward(rewardCode: string): Promise<ApiRewardRedemptionOut> {
+  return requestJson<ApiRewardRedemptionOut>('/api/v1/rewards/redeem', {
+    method: 'POST',
+    body: JSON.stringify({ reward_code: rewardCode }),
+  })
+}
+
+export async function apiGetIntegrationsHealth(): Promise<ApiIntegrationsHealthOut> {
+  return requestJson<ApiIntegrationsHealthOut>('/api/v1/health/integrations')
+}
 
 export async function apiGetAnalyticsSummary(): Promise<ApiAnalyticsSummaryOut> {
   return requestJson<ApiAnalyticsSummaryOut>('/api/v1/incidents/analytics/summary')
@@ -740,8 +915,27 @@ export async function apiUpdateCategory(
   )
 }
 
+export interface ApiFieldUnitOut {
+  id: string
+  department_id: string
+  code: string
+  name: string
+  status: 'idle' | 'moving' | 'working'
+  lng: number
+  lat: number
+  crew_count: number
+  active_incidents: number
+  in_progress_incidents: number
+  contact_phone: string | null
+  note: string
+}
+
 export async function apiListDepartments(): Promise<ApiDepartmentOut[]> {
   return requestJson<ApiDepartmentOut[]>('/api/v1/departments')
+}
+
+export async function apiListFieldUnits(): Promise<ApiFieldUnitOut[]> {
+  return requestJson<ApiFieldUnitOut[]>('/api/v1/departments/field-units')
 }
 
 export async function apiCreateDepartment(payload: {

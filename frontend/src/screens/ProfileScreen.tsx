@@ -1,15 +1,15 @@
 'use client'
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Camera, LogOut } from 'lucide-react'
-import { Button, ic } from '../components/primitives'
+import { Camera, Gift, LogOut, Trophy } from 'lucide-react'
+import { Button, IconChip, ic } from '../components/primitives'
 import { InputField } from '../components/data'
 import { AdminRail, currentRole } from '../components/nav'
 import { Alert, phoneOk, wait, forcedError } from './AuthShell'
 import CitizenShell from './CitizenShell'
 import DispatcherShell from './DispatcherShell'
 import TechnicianShell from './TechnicianShell'
-import { apiChangePassword, apiGetMe, apiUpdateProfile, clearAuthSession, getStoredUser } from '../lib/backend-api'
+import { apiChangePassword, apiGetMe, apiGetMyRewards, apiUpdateProfile, clearAuthSession, getStoredUser, type ApiMyRewardsSummaryOut } from '../lib/backend-api'
 
 const roles = {
   citizen: { name: 'Nguyễn Minh Anh', label: 'Công dân', sub: 'Tài khoản công dân, Hải Châu' },
@@ -49,6 +49,7 @@ export default function ProfileScreen() {
   const [wBanner, setWBanner] = useState<{ tone: 'error' | 'success'; text: string } | null>(null)
   const [busy, setBusy] = useState<'' | 'profile' | 'pw' | 'out'>('')
   const [photo, setPhoto] = useState<string | null>(null)
+  const [rewards, setRewards] = useState<ApiMyRewardsSummaryOut | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const [key, setKey] = useState(0)
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo) }, [photo])
@@ -62,7 +63,10 @@ export default function ProfileScreen() {
       if (me.full_name) setName(me.full_name)
       if (me.phone) setPhone(me.phone)
     }).catch(() => {})
-  }, [])
+    if (role === 'citizen') {
+      apiGetMyRewards().then(setRewards).catch(() => {})
+    }
+  }, [role])
 
   const saveProfile = async () => {
     const e: Record<string, string> = {}
@@ -109,6 +113,33 @@ export default function ProfileScreen() {
   const card = 'animate-rise rounded-card bg-card p-4 shadow-card md:p-6'
   return (
     <Frame role={role} sub={info.sub}>
+      {role === 'citizen' && rewards && (
+        <section className="mb-4 flex flex-wrap items-center justify-between gap-4 rounded-card bg-ink p-5 text-white shadow-card">
+          <div className="flex items-center gap-3">
+            <IconChip icon={Trophy} tone="urgent" size={48} />
+            <div>
+              <p className="text-[12px] text-white/70">Danh hiệu Công dân số</p>
+              <p className="text-[18px] font-bold">
+                {rewards.tier.name}
+                {rewards.rank ? ` · Hạng #${rewards.rank}` : ''}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-6">
+            <div className="text-right">
+              <p className="text-[11px] text-white/60">Điểm khả dụng</p>
+              <p className="text-[22px] font-bold tabular-nums">{rewards.available_points}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-[11px] text-white/60">Điểm vinh danh</p>
+              <p className="text-[22px] font-bold tabular-nums">{rewards.lifetime_points}</p>
+            </div>
+            <Button variant="subtle" icon={Gift} onClick={() => { window.location.href = '/leaderboard' }}>
+              Vinh danh & Đổi quà
+            </Button>
+          </div>
+        </section>
+      )}
       <div className="grid gap-4 md:grid-cols-2">
         <section className={`${card} space-y-4`}>
           <h2 className="text-[16px] font-semibold">Thông tin cá nhân</h2>

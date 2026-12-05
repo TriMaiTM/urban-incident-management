@@ -29,6 +29,7 @@ import {
   Truck,
   BookOpen,
   BadgeCheck,
+  Trophy,
   type LucideProps,
 } from 'lucide-react'
 import type { ComponentType, ReactNode } from 'react'
@@ -181,6 +182,7 @@ const citizenItems: NavItem[] = [
   { icon: FilePlus2, label: 'Báo cáo', path: '/report', match: (p) => p === '/report' },
   { icon: ClipboardList, label: 'Của tôi', path: '/citizen/my-reports', match: (p) => p.startsWith('/citizen') },
   { icon: List, label: 'Sự cố', path: '/incidents', match: (p) => p === '/incidents' || p.startsWith('/tracking') },
+  { icon: Trophy, label: 'Vinh danh', path: '/leaderboard', match: (p) => p === '/leaderboard' },
   profileItem,
 ]
 const adminItems: NavItem[] = [
