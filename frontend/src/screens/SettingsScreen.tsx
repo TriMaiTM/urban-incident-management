@@ -168,11 +168,13 @@ export default function SettingsScreen() {
             phone: created.contact_phone ?? nu.phone.trim(),
           },
         ])
+        setNu({ name: '', email: '', phone: '' })
+        setAdding(false)
+        say('Đã thêm đơn vị vào PostgreSQL')
       })
-      .catch(() => {})
-    setNu({ name: '', email: '', phone: '' })
-    setAdding(false)
-    say('Đã thêm đơn vị vào PostgreSQL')
+      .catch((err) => {
+        say(err instanceof Error ? err.message : 'Không thể thêm đơn vị')
+      })
   }
 
   const card = 'animate-rise rounded-card bg-card p-4 shadow-card md:p-6'
@@ -272,8 +274,20 @@ export default function SettingsScreen() {
                           setCatRows((l) =>
                             l.map((x) => (x.code === c.code ? { ...x, on: nextOn } : x)),
                           )
-                          if (c.id) apiUpdateCategory(c.id, { is_active: nextOn }).catch(() => {})
-                          say(c.on ? `Đã ẩn danh mục ${c.name}` : `Đã bật danh mục ${c.name}`)
+                          if (c.id) {
+                            apiUpdateCategory(c.id, { is_active: nextOn })
+                              .then(() => {
+                                say(c.on ? `Đã ẩn danh mục ${c.name}` : `Đã bật danh mục ${c.name}`)
+                              })
+                              .catch((err) => {
+                                setCatRows((l) =>
+                                  l.map((x) => (x.code === c.code ? { ...x, on: !nextOn } : x)),
+                                )
+                                say(err instanceof Error ? err.message : 'Không thể cập nhật danh mục')
+                              })
+                          } else {
+                            say(c.on ? `Đã ẩn danh mục ${c.name}` : `Đã bật danh mục ${c.name}`)
+                          }
                         }}
                         className={cn(
                           'flex h-6 w-11 items-center rounded-full p-1 transition-colors',

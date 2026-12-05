@@ -162,3 +162,93 @@ def anonymize_image(
         "output_path": str(output_path_obj),
         "is_blurred": total_count > 0,
     }
+
+
+def blur_normalized_boxes(
+    input_path: Path | str,
+    output_path: Path | str,
+    boxes: list[dict[str, object]],
+    ksize: tuple[int, int] = (45, 45),
+) -> tuple[int, int]:
+    """Apply Gaussian blur to normalized [ymin, xmin, ymax, xmax] (0-1000) privacy boxes.
+
+    Returns (extra_faces_blurred, extra_plates_blurred).
+    """
+    if not boxes:
+        return 0, 0
+
+    input_path_obj = Path(input_path).resolve()
+    if not input_path_obj.is_file():
+        return 0, 0
+
+    file_bytes = np.fromfile(str(input_path_obj), dtype=np.uint8)
+    image = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+    if image is None:
+        return 0, 0
+
+    img_h, img_w = image.shape[:2]
+    faces = 0
+    plates = 0
+
+    for item in boxes:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label", "")).strip().lower()
+        is_plate = "plate" in label or "bien" in label
+        is_face = "face" in label or "mat" in label
+        if not (is_plate or is_face):
+            continue
+
+        raw_box = item.get("box_2d")
+        if not isinstance(raw_box, (list, tuple)) or len(raw_box) != 4:
+            continue
+        try:
+            ymin, xmin, ymax, xmax = [float(v) for v in raw_box]
+        except (TypeError, ValueError):
+            continue
+        if ymax <= ymin or xmax <= xmin:
+            continue
+
+        # Reject oversized boxes (e.g., whole person/vehicle/background) — only blur tight faces/plates
+        norm_h = (ymax - ymin) / 1000.0
+        norm_w = (xmax - xmin) / 1000.0
+        if norm_w > 0.35 or norm_h > 0.35 or (norm_w * norm_h) > 0.12:
+            continue
+
+        # Convert 0-1000 normalized coordinates to pixel coordinates with tight 2% padding
+        pad_y = (ymax - ymin) * 0.02
+        pad_x = (xmax - xmin) * 0.02
+        y1 = max(0, int(((ymin - pad_y) / 1000.0) * img_h))
+        x1 = max(0, int(((xmin - pad_x) / 1000.0) * img_w))
+        y2 = min(img_h, int(((ymax + pad_y) / 1000.0) * img_h))
+        x2 = min(img_w, int(((xmax + pad_x) / 1000.0) * img_w))
+
+        roi_w = x2 - x1
+        roi_h = y2 - y1
+        if roi_w < 4 or roi_h < 4:
+            continue
+
+        raw_kw, raw_kh = ksize
+        kw = min(raw_kw, roi_w)
+        kh = min(raw_kh, roi_h)
+        kw = max(3, kw if kw % 2 == 1 else kw - 1)
+        kh = max(3, kh if kh % 2 == 1 else kh - 1)
+
+        roi = image[y1:y2, x1:x2]
+        image[y1:y2, x1:x2] = cv2.GaussianBlur(roi, (kw, kh), 0)
+
+        if is_plate:
+            plates += 1
+        else:
+            faces += 1
+
+    if faces + plates == 0:
+        return 0, 0
+
+    output_path_obj = Path(output_path).resolve()
+    output_path_obj.parent.mkdir(parents=True, exist_ok=True)
+    ext = output_path_obj.suffix.lower() or ".jpg"
+    ok, encoded_buf = cv2.imencode(ext, image)
+    if ok:
+        encoded_buf.tofile(str(output_path_obj))
+    return faces, plates

@@ -1,7 +1,17 @@
+import pytest
 import pytest_asyncio
 import httpx
 from app.main import app
+from app.core.config import settings
 from app.core.database import engine
+
+
+@pytest.fixture(autouse=True)
+def isolate_external_api_keys(monkeypatch):
+    """Prevent automated test runs from ever consuming live Gemini/DeepSeek API quota."""
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "")
+    monkeypatch.setattr(settings, "AI_PROVIDER", "auto")
 
 
 @pytest_asyncio.fixture(autouse=True)

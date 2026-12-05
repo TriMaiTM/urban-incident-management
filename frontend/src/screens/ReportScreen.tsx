@@ -232,13 +232,19 @@ export default function ReportScreen() {
     return () => window.removeEventListener(ZONES_UPDATED_EVENT, onZonesChange)
   }, [pin])
 
-  const applyAiResult = (ai: { category_code: string; priority: string; summary_vi?: string; hazard_warning?: string | null }) => {
+  const applyAiResult = (ai: {
+    category_code: string
+    priority: string
+    summary_vi?: string
+    hazard_warning?: string | null
+    anonymized_preview_base64?: string | null
+  }) => {
     const c = ai.category_code.toUpperCase()
-    if (c.includes('FLOOD')) setType('Ngập úng')
-    else if (c.includes('TREE')) setType('Cây đổ')
-    else if (c.includes('WASTE') || c.includes('TRASH') || c.includes('GARBAGE')) setType('Rác')
-    else if (c.includes('LIGHT')) setType('Đèn')
-    else if (c.includes('OTHER')) setType('Khác')
+    if (c === 'STREETLIGHT' || c.includes('LIGHT')) setType('Đèn')
+    else if (c === 'FLOODING' || c.includes('FLOOD')) setType('Ngập úng')
+    else if (c === 'FALLEN_TREE' || c.includes('TREE')) setType('Cây đổ')
+    else if (c === 'GARBAGE' || c.includes('WASTE') || c.includes('TRASH')) setType('Rác')
+    else if (c === 'OTHER') setType('Khác')
     else setType('Đường')
     const p = ai.priority.toUpperCase()
     if (p === 'URGENT' || p === 'EMERGENCY' || p === 'CRITICAL') setLevelLabel('Khẩn cấp')
@@ -247,6 +253,12 @@ export default function ReportScreen() {
     else setLevelLabel('Trung bình')
     setAiHazard(ai.hazard_warning?.trim() || null)
     setAiError(null)
+    if (ai.anonymized_preview_base64) {
+      setPreviewUrl((prev) => {
+        if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev)
+        return ai.anonymized_preview_base64 ?? prev
+      })
+    }
     if (ai.summary_vi?.trim() && !userEditedNoteRef.current) {
       setNote(ai.summary_vi.trim())
     }
@@ -463,7 +475,19 @@ export default function ReportScreen() {
     </section>
   )
   const dupAlert = dup && (
-    <DuplicateAlert meters={dup.m} item={dup} onJoin={() => { apiVoteDuplicate(dup.code).catch(() => {}); setResult({ code: dup.code, merged: true }) }} onNew={() => setDupHandled(true)} />
+    <DuplicateAlert
+      meters={dup.m}
+      item={dup}
+      onJoin={async () => {
+        try {
+          await apiVoteDuplicate(dup.code)
+          setResult({ code: dup.code, merged: true })
+        } catch (err) {
+          setSubmitErr(err instanceof Error ? err.message : 'Không thể ghi nhận trùng lặp lúc này.')
+        }
+      }}
+      onNew={() => setDupHandled(true)}
+    />
   )
 
   const mapOverlay = (

@@ -318,26 +318,50 @@ export async function requestBrowserGpsInDaNang(): Promise<{
 }
 
 function createFallbackRasterStyle(): maplibregl.StyleSpecification {
-  const qp = CARTO_API_KEY ? `?key=${encodeURIComponent(CARTO_API_KEY)}` : ''
+  if (CARTO_API_KEY) {
+    const qp = `?key=${encodeURIComponent(CARTO_API_KEY)}`
+    return {
+      version: 8,
+      sources: {
+        'carto-voyager': {
+          type: 'raster',
+          tiles: [
+            `https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png${qp}`,
+            `https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png${qp}`,
+            `https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png${qp}`,
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+        },
+      },
+      layers: [
+        {
+          id: 'carto-voyager-layer',
+          type: 'raster',
+          source: 'carto-voyager',
+          minzoom: 0,
+          maxzoom: 19,
+        },
+      ],
+    }
+  }
+
   return {
     version: 8,
     sources: {
-      'carto-voyager': {
+      'osm-raster': {
         type: 'raster',
-        tiles: [
-          `https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png${qp}`,
-          `https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png${qp}`,
-          `https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png${qp}`,
-        ],
+        tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
         tileSize: 256,
         maxzoom: 19,
+        attribution: '© OpenStreetMap contributors',
       },
     },
     layers: [
       {
-        id: 'carto-voyager-layer',
+        id: 'osm-raster-layer',
         type: 'raster',
-        source: 'carto-voyager',
+        source: 'osm-raster',
         minzoom: 0,
         maxzoom: 19,
       },
@@ -1237,7 +1261,7 @@ export default function GoongBentoMap({
     }
   }, [loaded, userPin])
 
-  // Render HTML markers (pins, userPin, heat, interactiveZone labels, fieldUnits)
+  // Render HTML markers (pins, userPin, interactiveZone labels, fieldUnits)
   useEffect(() => {
     const map = mapRef.current
     if (!map || !loaded) return
@@ -1247,22 +1271,7 @@ export default function GoongBentoMap({
 
     if (state !== 'normal') return
 
-    // 1. Heat blobs (for AnalyticsScreen)
-    if (heat && heat.length > 0) {
-      for (const h of heat) {
-        const [lng, lat] = h.lng !== undefined && h.lat !== undefined ? [h.lng, h.lat] : xyToLngLat(h.x, h.y)
-        const el = document.createElement('div')
-        el.style.width = `${Math.round(h.size * 0.75)}px`
-        el.style.height = `${Math.round(h.size * 0.75)}px`
-        el.style.borderRadius = '9999px'
-        el.style.pointerEvents = 'none'
-        el.style.background = `radial-gradient(circle, rgba(229,37,27,${h.alpha}) 0%, rgba(229,37,27,${h.alpha * 0.45}) 40%, rgba(229,37,27,0) 70%)`
-        const marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([lng, lat]).addTo(map)
-        markersRef.current.push(marker)
-      }
-    }
-
-    // 2. Interactive Zone label pills (for ZonesScreen /admin/zones)
+    // 1. Interactive Zone label pills (for ZonesScreen /admin/zones)
     if (interactiveZones && interactiveZones.length > 0) {
       for (const z of interactiveZones) {
         const btn = document.createElement('button')

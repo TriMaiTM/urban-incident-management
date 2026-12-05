@@ -1,11 +1,12 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { Activity, AlertTriangle, Clock, MapPin, Smile, Target } from 'lucide-react'
+import { Activity, AlertTriangle, Clock, Download, MapPin, Smile, Target } from 'lucide-react'
 import { Avatar, Button, EmptyState, ErrorState, IconChip, PillTab, Skeleton, cn, ic } from '../components/primitives'
 import { MapBentoViewport, MetricBentoCard } from '../components/data'
 import { AdminRail } from '../components/nav'
 import { getTickets, remainingSec, useTicketVersion } from '../data/tickets'
+import { API_BASE_URL, getAuthToken } from '../lib/backend-api'
 
 type DistrictStat = {
   name: string
@@ -29,11 +30,20 @@ const DISTRICT_CENTERS: { name: string; x: number; y: number; lng: number; lat: 
 ]
 
 const PERIODS = ['7 ngày', '30 ngày']
+const KIND_FILTERS: { id: 'all' | 'flood' | 'road' | 'tree' | 'trash' | 'light'; label: string }[] = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'flood', label: 'Ngập úng' },
+  { id: 'road', label: 'Đường' },
+  { id: 'tree', label: 'Cây đổ' },
+  { id: 'trash', label: 'Rác' },
+  { id: 'light', label: 'Đèn' },
+]
 
 export default function AnalyticsScreen() {
   const ticketVer = useTicketVersion()
   const forced = new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state')
   const [period, setPeriod] = useState(PERIODS[0])
+  const [kindFilter, setKindFilter] = useState<'all' | 'flood' | 'road' | 'tree' | 'trash' | 'light'>('all')
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(forced === 'error')
   const [sel, setSel] = useState('Ngũ Hành Sơn')
@@ -52,9 +62,11 @@ export default function AnalyticsScreen() {
   const allRealTickets = useMemo(() => {
     const days = period === PERIODS[0] ? 7 : 30
     const cutoff = Date.now() - days * 86_400_000
-    return getTickets().filter((t) => t.submittedAt >= cutoff)
+    return getTickets().filter(
+      (t) => t.submittedAt >= cutoff && (kindFilter === 'all' || t.kind === kindFilter),
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticketVer, period])
+  }, [ticketVer, period, kindFilter])
 
   const districtStats = useMemo<DistrictStat[]>(() => {
     return DISTRICT_CENTERS.map((dc) => {
@@ -113,19 +125,6 @@ export default function AnalyticsScreen() {
     const completed = allRealTickets.filter((t) => ['CONFIRMED', 'CLOSED'].includes(t.status))
     return completed.length > 0 ? 100 : 0
   }, [allRealTickets])
-
-  const heat = useMemo(
-    () =>
-      allRealTickets.map((t) => ({
-        x: t.x,
-        y: t.y,
-        lat: t.gps.lat,
-        lng: t.gps.lng,
-        size: t.district.toLowerCase().includes(sel.toLowerCase()) ? 165 : 130,
-        alpha: 0.55,
-      })),
-    [allRealTickets, sel],
-  )
 
   const current = districtStats.find((d) => d.name === sel) ?? districtStats[0]
   const activeDistricts = districtStats.filter((d) => d.count > 0)
@@ -214,33 +213,41 @@ export default function AnalyticsScreen() {
               lng: t.gps.lng,
               level: ['CONFIRMED', 'CLOSED'].includes(t.status) ? 'done' : t.priority,
             }))}
-            heat={empty ? undefined : heat}
             onPick={pick}
           />
-          <div className="absolute top-4 left-4 flex items-center gap-2 rounded-full bg-card p-1 pr-4 shadow-card">
-            <IconChip icon={MapPin} tone="ink" size={32} />
-            <span className="text-[14px] font-semibold">Mật độ sự cố thực tế ({totalIncidents})</span>
+          <div className="absolute top-4 left-4 right-4 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+            <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-card/95 p-1 pr-4 shadow-card backdrop-blur-md">
+              <IconChip icon={MapPin} tone="ink" size={32} />
+              <span className="text-[14px] font-semibold">Bản đồ phân bố sự cố ({totalIncidents})</span>
+            </div>
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-full bg-card/95 p-1 shadow-card backdrop-blur-md">
+              {KIND_FILTERS.map((kf) => (
+                <button
+                  key={kf.id}
+                  onClick={() => setKindFilter(kf.id)}
+                  className={cn(
+                    'h-7 rounded-full px-3 text-[12px] font-semibold transition',
+                    kindFilter === kf.id ? 'bg-ink text-white' : 'text-muted hover:bg-surface hover:text-ink',
+                  )}
+                >
+                  {kf.label}
+                </button>
+              ))}
+            </div>
           </div>
           {!loading && current && (
-            <>
-              <div
-                key={current.name + period}
-                className="absolute bottom-4 left-4 flex animate-rise items-center gap-4 rounded-card bg-card p-4 shadow-card"
-              >
-                <IconChip icon={AlertTriangle} tone={current.count > 0 ? 'urgent' : 'neutral'} size={48} />
-                <div>
-                  <p className="text-[16px] font-semibold">{current.name}</p>
-                  <p className="mt-1 text-[12px] text-muted tabular-nums">
-                    {current.count} sự cố · {current.doneRate}% hoàn thành ({current.doneCount}/{current.count})
-                  </p>
-                </div>
+            <div
+              key={current.name + period}
+              className="absolute bottom-4 left-4 flex animate-rise items-center gap-4 rounded-card bg-card p-4 shadow-card"
+            >
+              <IconChip icon={AlertTriangle} tone={current.count > 0 ? 'urgent' : 'neutral'} size={48} />
+              <div>
+                <p className="text-[16px] font-semibold">{current.name}</p>
+                <p className="mt-1 text-[12px] text-muted tabular-nums">
+                  {current.count} sự cố · {current.doneRate}% hoàn thành ({current.doneCount}/{current.count})
+                </p>
               </div>
-              <div className="absolute bottom-4 left-1/2 hidden -translate-x-1/2 items-center gap-2 rounded-full bg-card px-4 py-2 text-[12px] text-muted shadow-card xl:flex">
-                Thấp
-                <span className="h-2 w-24 rounded-full bg-gradient-to-r from-accent/10 to-accent" />
-                Cao
-              </div>
-            </>
+            </div>
           )}
         </section>
 
@@ -331,6 +338,26 @@ export default function AnalyticsScreen() {
               </p>
             </div>
             <div className="flex items-center gap-4">
+              <Button
+                variant="subtle"
+                icon={Download}
+                onClick={async () => {
+                  const token = getAuthToken()
+                  const res = await fetch(`${API_BASE_URL}/api/v1/incidents/analytics/export`, {
+                    headers: token ? { Authorization: `Bearer ${token}` } : {},
+                  })
+                  if (!res.ok) return
+                  const blob = await res.blob()
+                  const url = URL.createObjectURL(blob)
+                  const a = document.createElement('a')
+                  a.href = url
+                  a.download = 'danang_incidents_report.csv'
+                  a.click()
+                  URL.revokeObjectURL(url)
+                }}
+              >
+                Xuất CSV
+              </Button>
               <PillTab tone="ink" items={PERIODS} value={period} onChange={switchPeriod} />
               <a href="/profile" aria-label="Hồ sơ">
                 <Avatar name="Nguyễn Hoàng Anh" size={48} online />

@@ -221,7 +221,7 @@ export default function UsersScreen() {
   const [filter, setFilter] = useState('Tất cả')
   const [q, setQ] = useState('')
   const [sheet, setSheet] = useState<null | 'new' | number>(null)
-  const [toast, setToast] = useState<null | { kind: 'success'; text: string }>(null)
+  const [toast, setToast] = useState<null | { kind: 'success' | 'error'; text: string }>(null)
   const timer = useRef<number | undefined>(undefined)
 
   const loadFromBackend = async () => {
@@ -275,6 +275,12 @@ export default function UsersScreen() {
   const editing = typeof sheet === 'number' ? users.find((u) => u.id === sheet) ?? null : null
 
   const save = (u: User) => {
+    const showSavedToast = (kind: 'success' | 'error', text: string) => {
+      setToast({ kind, text })
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setToast(null), 2600)
+    }
+
     if (editing?.backendId) {
       apiUpdateUserByAdmin(editing.backendId, {
         full_name: u.name,
@@ -282,8 +288,13 @@ export default function UsersScreen() {
         department_id: u.departmentId ?? undefined,
         is_locked: u.locked,
       })
-        .then(() => loadFromBackend())
-        .catch(() => {})
+        .then(() => {
+          loadFromBackend()
+          showSavedToast('success', 'Đã lưu người dùng vào PostgreSQL')
+        })
+        .catch((err) => {
+          showSavedToast('error', err instanceof Error ? err.message : 'Không thể cập nhật người dùng')
+        })
     } else if (!editing) {
       const isEmail = u.contact.includes('@')
       apiCreateUserByAdmin({
@@ -294,14 +305,16 @@ export default function UsersScreen() {
         role: u.role,
         department_id: u.departmentId ?? undefined,
       })
-        .then(() => loadFromBackend())
-        .catch(() => {})
+        .then(() => {
+          loadFromBackend()
+          showSavedToast('success', 'Đã lưu người dùng vào PostgreSQL')
+        })
+        .catch((err) => {
+          showSavedToast('error', err instanceof Error ? err.message : 'Không thể tạo người dùng')
+        })
     }
     setUsers((l) => (l.some((x) => x.id === u.id) ? l.map((x) => (x.id === u.id ? u : x)) : [u, ...l]))
     setSheet(null)
-    setToast({ kind: 'success', text: 'Đã lưu người dùng vào PostgreSQL' })
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setToast(null), 2200)
   }
 
   return (

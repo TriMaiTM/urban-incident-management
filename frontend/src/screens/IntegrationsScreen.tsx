@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { Activity, Map as MapIcon, MessageCircle, ScanEye, Zap, type LucideProps } from 'lucide-react'
 import { Button, IconChip, cn, ic } from '../components/primitives'
 import AdminShell from './AdminShell'
-import { API_BASE_URL } from '../lib/backend-api'
+import { apiGetIntegrationsHealth } from '../lib/backend-api'
 import { getTickets, useTicketVersion } from '../data/tickets'
 
 type St = 'ok' | 'slow' | 'down'
@@ -101,8 +101,8 @@ export default function IntegrationsScreen() {
   const [list, setList] = useState<Svc[]>([
     {
       id: 'ds',
-      name: 'OpenCV & DeepSeek Vision AI',
-      desc: 'Làm mờ NĐ13 và phân loại thị giác sự cố hiện trường',
+      name: 'Gemini Vision AI & OpenCV NĐ13',
+      desc: 'Phân loại thị giác, đề xuất phương án sửa chữa và làm mờ mặt/biển số NĐ13',
       icon: ScanEye,
       status: 'ok',
       reqs: String(ticketCount),
@@ -143,51 +143,99 @@ export default function IntegrationsScreen() {
     timer.current = window.setTimeout(() => setToast(null), 2600)
   }
 
-  const measureLivePing = async (): Promise<{ ok: boolean; ms: number }> => {
+  const fetchHealth = async () => {
     const t0 = performance.now()
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/ping`)
+      const data = await apiGetIntegrationsHealth()
       const ms = Math.max(1, Math.round(performance.now() - t0))
-      return { ok: res.ok, ms }
+      return { ok: true as const, ms, data }
     } catch {
-      return { ok: false, ms: 0 }
+      return { ok: false as const, ms: 0, data: null }
     }
   }
 
   useEffect(() => {
     const count = getTickets().length
-    void measureLivePing().then(({ ok, ms }) => {
+    void fetchHealth().then(({ ok, ms, data }) => {
+      if (!ok || !data) {
+        setList((prev) => prev.map((item) => ({ ...item, status: 'down', ms: 0, checked: 'Lỗi kết nối' })))
+        return
+      }
       setList((prev) =>
-        prev.map((item, idx) => ({
-          ...item,
-          status: ok ? 'ok' : 'down',
-          reqs: String(idx === 1 ? count * 2 : count),
-          ms: ok ? ms + idx * 4 : 0,
-          series: [1, 2, 2, 3, Math.max(1, count)],
-          checked: 'Vừa xong',
-        })),
+        prev.map((item) => {
+          if (item.id === 'ds') {
+            return {
+              ...item,
+              name:
+                data.ai_vision.provider === 'gemini'
+                  ? `Gemini Vision (${data.ai_vision.model}) & NĐ13`
+                  : data.ai_vision.provider === 'deepseek'
+                    ? `DeepSeek Vision (${data.ai_vision.model}) & NĐ13`
+                    : 'AI Vision (Chế độ nội bộ) & NĐ13',
+              desc: data.ai_vision.summary,
+              status: data.ai_vision.status,
+              reqs: String(count),
+              ms,
+              series: [1, 2, 2, 3, Math.max(1, count)],
+              checked: 'Vừa xong',
+            }
+          }
+          if (item.id === 'gm') {
+            return {
+              ...item,
+              desc: data.gis_maps.summary,
+              status: data.gis_maps.status,
+              reqs: String(count * 2),
+              ms: data.db_latency_ms,
+              series: [2, 3, 4, 4, Math.max(1, count * 2)],
+              checked: 'Vừa xong',
+            }
+          }
+          return {
+            ...item,
+            desc: data.messenger.summary,
+            status: data.messenger.status,
+            reqs: String(count),
+            ms,
+            series: [1, 1, 2, 2, Math.max(1, count)],
+            checked: 'Vừa xong',
+          }
+        }),
       )
     })
   }, [ticketVer])
 
   const check = async (s: Svc) => {
     setBusy(s.id)
-    const { ok, ms } = await measureLivePing()
+    const { ok, ms, data } = await fetchHealth()
+    if (!ok || !data) {
+      setList((l) => l.map((x) => (x.id === s.id ? { ...x, status: 'down', ms: 0, checked: 'Lỗi' } : x)))
+      setBusy(null)
+      say('error', `${s.name}: không kết nối được tới Backend`)
+      return
+    }
+    const nextStatus =
+      s.id === 'ds' ? data.ai_vision.status : s.id === 'gm' ? data.gis_maps.status : data.messenger.status
+    const nextDesc =
+      s.id === 'ds' ? data.ai_vision.summary : s.id === 'gm' ? data.gis_maps.summary : data.messenger.summary
+    const nextMs = s.id === 'gm' ? data.db_latency_ms : ms
     setList((l) =>
       l.map((x) =>
         x.id === s.id
           ? {
               ...x,
-              status: ok ? 'ok' : 'down',
-              ms: ok ? ms : 0,
+              desc: nextDesc,
+              status: nextStatus,
+              ms: nextMs,
               checked: 'Vừa xong',
             }
           : x,
       ),
     )
     setBusy(null)
-    if (!ok) say('error', `${s.name}: không kết nối được tới Backend`)
-    else say('success', `${s.name}: phản hồi thực tế ${ms} ms`)
+    if (nextStatus === 'ok') say('success', `${s.name}: hoạt động ổn định (${nextMs} ms)`)
+    else if (nextStatus === 'slow') say('info', `${s.name}: ${nextDesc}`)
+    else say('error', `${s.name}: ${nextDesc}`)
   }
 
   const bad = list.filter((s) => s.status !== 'ok').length

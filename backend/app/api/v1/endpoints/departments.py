@@ -1,18 +1,119 @@
 """Department endpoints for Danang Urban Incident Management Platform."""
 
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_roles
 from app.core.database import get_db
 from app.models.department import Department
+from app.models.incident import Incident
 from app.models.user import User
 from app.schemas.incident import DepartmentCreateIn, DepartmentOut, DepartmentUpdateIn
 
 router = APIRouter(prefix="/departments", tags=["Departments & Agencies"])
+
+_DEPARTMENT_STATIONS: dict[str, tuple[float, float, str]] = {
+    "SGTVT_DN": (108.2180, 16.0748, "Trạm Sở GTVT · Hải Châu"),
+    "CTN_DN": (108.1965, 16.0655, "Trạm Thoát nước · Thanh Khê"),
+    "CCX_DN": (108.2145, 16.0565, "Trạm Cây xanh · Hải Châu"),
+    "CMT_DN": (108.2420, 16.0580, "Trạm Môi trường · Sơn Trà"),
+    "CCS_DN": (108.2340, 16.0710, "Trạm Chiếu sáng · Sơn Trà"),
+    "UBND_HC": (108.2215, 16.0695, "Trụ sở UBND Hải Châu"),
+    "UBND_TK": (108.1890, 16.0660, "Trụ sở UBND Thanh Khê"),
+}
+
+
+class FieldUnitOut(BaseModel):
+    id: str
+    department_id: UUID
+    code: str
+    name: str
+    status: Literal["idle", "moving", "working"]
+    lng: float
+    lat: float
+    crew_count: int
+    active_incidents: int
+    in_progress_incidents: int
+    contact_phone: str | None = None
+    note: str
+
+
+@router.get(
+    "/field-units",
+    response_model=list[FieldUnitOut],
+    summary="Lấy danh sách đội cơ động hiện trường từ dữ liệu đơn vị & phiếu thật",
+)
+async def get_field_units(
+    db: AsyncSession = Depends(get_db),
+) -> list[FieldUnitOut]:
+    """Tổng hợp trạng thái thực tế của từng đơn vị dựa trên kỹ thuật viên và số phiếu đang xử lý."""
+    dept_res = await db.execute(select(Department).order_by(Department.level, Department.name))
+    departments = list(dept_res.scalars().all())
+
+    tech_res = await db.execute(
+        select(User.department_id, func.count(User.id))
+        .where(User.role == "TECHNICIAN", User.is_active.is_(True), User.department_id.is_not(None))
+        .group_by(User.department_id)
+    )
+    tech_counts = {row[0]: int(row[1]) for row in tech_res.all()}
+
+    inc_res = await db.execute(
+        select(Incident.assigned_department_id, Incident.status, func.count(Incident.id))
+        .where(
+            Incident.assigned_department_id.is_not(None),
+            Incident.status.in_(["ASSIGNED", "IN_PROGRESS"]),
+        )
+        .group_by(Incident.assigned_department_id, Incident.status)
+    )
+    assigned_map: dict[UUID, int] = {}
+    in_progress_map: dict[UUID, int] = {}
+    for dept_id, inc_status, cnt in inc_res.all():
+        if inc_status == "IN_PROGRESS":
+            in_progress_map[dept_id] = int(cnt)
+        elif inc_status == "ASSIGNED":
+            assigned_map[dept_id] = int(cnt)
+
+    units: list[FieldUnitOut] = []
+    for idx, dept in enumerate(departments):
+        in_prog = in_progress_map.get(dept.id, 0)
+        assigned = assigned_map.get(dept.id, 0)
+        active = in_prog + assigned
+        if in_prog > 0:
+            unit_status: Literal["idle", "moving", "working"] = "working"
+            note = f"Đang thi công {in_prog} sự cố"
+        elif assigned > 0:
+            unit_status = "moving"
+            note = f"Đang di chuyển ({assigned} phiếu được giao)"
+        else:
+            unit_status = "idle"
+            note = _DEPARTMENT_STATIONS.get(dept.code, (108.212, 16.067, f"Trạm {dept.name}"))[2]
+
+        lng, lat, _ = _DEPARTMENT_STATIONS.get(
+            dept.code,
+            (108.195 + (idx % 5) * 0.012, 16.045 + (idx // 5) * 0.012, dept.name),
+        )
+        units.append(
+            FieldUnitOut(
+                id=str(dept.id),
+                department_id=dept.id,
+                code=dept.code,
+                name=dept.name,
+                status=unit_status,
+                lng=lng,
+                lat=lat,
+                crew_count=max(tech_counts.get(dept.id, 0), 1),
+                active_incidents=active,
+                in_progress_incidents=in_prog,
+                contact_phone=dept.contact_phone,
+                note=note,
+            )
+        )
+    return units
 
 
 @router.get(

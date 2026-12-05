@@ -7,10 +7,24 @@ import { EvidenceUploadCard, InputField, MapBentoViewport, Timeline } from '../c
 import { ModalDialog } from '../components/nav'
 import CitizenShell from './CitizenShell'
 import { getReports, steps } from './citizenData'
-import { getTicket, useTicketVersion } from '../data/tickets'
+import { getTicket, upsertBackendIncident, useTicketVersion } from '../data/tickets'
+import { apiAddIncidentNote, apiCancelIncident, apiGetIncidentDetail, type ApiIncidentDetailOut } from '../lib/backend-api'
 
 type Msg = { from: 'me' | 'ioc'; text?: string; photo?: boolean; time: string }
 const nowStr = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+const formatTime = (iso: string) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? nowStr() : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+const historyToMsgs = (detail: ApiIncidentDetailOut, fallbackTime: string): Msg[] => {
+  const hist = detail.history ?? []
+  if (hist.length === 0) return [{ from: 'ioc', text: 'Đã tiếp nhận phiếu của bạn.', time: fallbackTime }]
+  return hist.map((h) => ({
+    from: h.from_status === h.to_status && h.actor_id ? 'me' : 'ioc',
+    text: h.note || `${h.from_status ?? ''} → ${h.to_status}`,
+    time: formatTime(h.created_at),
+  }))
+}
 
 export default function ReportDetailScreen({ id }: { id: string }) {
   useTicketVersion()
@@ -23,8 +37,22 @@ export default function ReportDetailScreen({ id }: { id: string }) {
   const [text, setText] = useState('')
   const [inputKey, setInputKey] = useState(0)
   const [msgs, setMsgs] = useState<Msg[]>([{ from: 'ioc', text: 'Đã tiếp nhận phiếu của bạn.', time: r?.times[0] ?? '' }])
+  const [busyAction, setBusyAction] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
-  useEffect(() => { const t = setTimeout(() => setLoading(false), 600); return () => clearTimeout(t) }, [])
+  useEffect(() => {
+    let active = true
+    apiGetIncidentDetail(id)
+      .then((detail) => {
+        if (!active) return
+        upsertBackendIncident(detail)
+        setMsgs(historyToMsgs(detail, r?.times[0] ?? ''))
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [id])
   useEffect(() => { scroller.current?.scrollTo({ top: 9999, behavior: 'smooth' }) }, [msgs])
 
   if (!r)
@@ -34,12 +62,27 @@ export default function ReportDetailScreen({ id }: { id: string }) {
       </CitizenShell>
     )
 
-  const say = (t: string) => { setToast(t); setTimeout(() => setToast(null), 2200) }
+  const say = (t: string) => { setToast(t); setTimeout(() => setToast(null), 2600) }
   const send = (m: Omit<Msg, 'from' | 'time'>) => {
     setMsgs((l) => [...l, { ...m, from: 'me', time: nowStr() }])
-    setTimeout(() => setMsgs((l) => [...l, { from: 'ioc', text: 'Đã nhận thông tin bổ sung.', time: nowStr() }]), 1100)
   }
-  const submitText = () => { if (!text.trim()) return; send({ text: text.trim() }); setText(''); setInputKey((k) => k + 1) }
+  const submitText = async () => {
+    const trimmed = text.trim()
+    if (!trimmed || busyAction) return
+    setBusyAction(true)
+    try {
+      const updated = await apiAddIncidentNote(r.id, trimmed)
+      upsertBackendIncident(updated)
+      setMsgs(historyToMsgs(updated, r.times[0] ?? ''))
+      setText('')
+      setInputKey((k) => k + 1)
+      say('Đã gửi ghi chú bổ sung')
+    } catch (err) {
+      say(err instanceof Error ? err.message : 'Không thể gửi ghi chú lúc này')
+    } finally {
+      setBusyAction(false)
+    }
+  }
 
   const rejected = r.status === 'rejected' || cancelled
   const tlSteps = rejected
@@ -77,7 +120,27 @@ export default function ReportDetailScreen({ id }: { id: string }) {
       {confirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4">
           <div className="w-full max-w-[420px]">
-            <ModalDialog variant="modal" title="Hủy phản ánh?" confirm="Xác nhận" cancelLabel="Giữ lại" onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); setCancelled(true); say('Đã hủy phản ánh') }}>
+            <ModalDialog
+              variant="modal"
+              title="Hủy phản ánh?"
+              confirm="Xác nhận"
+              cancelLabel="Giữ lại"
+              onCancel={() => setConfirm(false)}
+              onConfirm={async () => {
+                setConfirm(false)
+                setBusyAction(true)
+                try {
+                  const updated = await apiCancelIncident(r.id)
+                  upsertBackendIncident(updated)
+                  setCancelled(true)
+                  say('Đã hủy phản ánh')
+                } catch (err) {
+                  say(err instanceof Error ? err.message : 'Không thể hủy phản ánh')
+                } finally {
+                  setBusyAction(false)
+                }
+              }}
+            >
               <p className="text-[14px] text-muted">{r.id}</p>
             </ModalDialog>
           </div>

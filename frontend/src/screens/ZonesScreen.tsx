@@ -89,7 +89,7 @@ export default function ZonesScreen() {
   const [zones, setZones] = useState<Zone[]>(zoneSeed)
   const [sel, setSel] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [toast, setToast] = useState<null | { kind: 'success' | 'info'; text: string }>(null)
+  const [toast, setToast] = useState<null | { kind: 'success' | 'info' | 'error'; text: string }>(null)
   const timer = useRef<number | undefined>(undefined)
 
   const realOpenByDistrict = useMemo(() => {
@@ -122,22 +122,25 @@ export default function ZonesScreen() {
     }
   }, [realOpenByDistrict])
 
-  const say = (kind: 'success' | 'info', text: string) => {
+  const say = (kind: 'success' | 'info' | 'error', text: string) => {
     setToast({ kind, text })
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setToast(null), 2200)
+    timer.current = window.setTimeout(() => setToast(null), 2400)
   }
 
   const flip = (z: Zone) => {
     const nextOn = !z.on
     setZones((l) => l.map((x) => (x.id === z.id ? { ...x, on: nextOn } : x)))
-    say(z.on ? 'info' : 'success', z.on ? `Đã ngừng tiếp nhận tại ${z.name}` : `Đã mở tiếp nhận tại ${z.name}`)
     apiUpdateZone(z.backendId ?? z.id.toUpperCase(), { is_active: nextOn })
       .then(() => {
         invalidateLiveZonesCache()
         void ensureLiveZonesLoaded(true)
+        say(z.on ? 'info' : 'success', z.on ? `Đã ngừng tiếp nhận tại ${z.name}` : `Đã mở tiếp nhận tại ${z.name}`)
       })
-      .catch(() => {})
+      .catch((err) => {
+        setZones((l) => l.map((x) => (x.id === z.id ? { ...x, on: z.on } : x)))
+        say('error', err instanceof Error ? err.message : 'Không thể cập nhật trạng thái vùng GIS')
+      })
   }
 
   const download = () => {
