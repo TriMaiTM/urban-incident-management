@@ -212,7 +212,7 @@ export function InputField({
   pill?: boolean
   height?: number
   onChange?: (v: string) => void
-  kind?: 'text' | 'password' | 'textarea' | 'select' | 'search'
+  kind?: 'text' | 'password' | 'textarea' | 'select' | 'search' | 'email' | 'tel'
   label?: string
   placeholder: string
   error?: string
@@ -222,29 +222,30 @@ export function InputField({
   const [show, setShow] = useState(false)
   const [picked, setPicked] = useState(value)
   const err = error ? 'ring-2 ring-urgent' : ''
+  const valueProps = value !== undefined ? { value } : {}
   let control: ReactNode
   if (kind === 'textarea')
-    control = <textarea rows={3} style={height ? { height } : undefined} onChange={(e) => onChange?.(e.target.value)} defaultValue={value} disabled={disabled} placeholder={placeholder} className={cn(fieldBase, 'resize-none rounded-tile p-3', err)} />
+    control = <textarea rows={3} style={height ? { height } : undefined} onChange={(e) => onChange?.(e.target.value)} {...valueProps} disabled={disabled} placeholder={placeholder} className={cn(fieldBase, 'resize-none rounded-tile p-3', err)} />
   else if (kind === 'select')
-    control = <Dropdown options={options ?? ['Hải Châu', 'Thanh Khê', 'Sơn Trà', 'Ngũ Hành Sơn', 'Liên Chiểu', 'Cẩm Lệ', 'Hòa Vang']} value={picked} placeholder={placeholder} pill={pill} disabled={disabled} invalid={!!error} onChange={(v) => { setPicked(v); onChange?.(v) }} />
+    control = <Dropdown options={options ?? ['Hải Châu', 'Thanh Khê', 'Sơn Trà', 'Ngũ Hành Sơn', 'Liên Chiểu', 'Cẩm Lệ', 'Hòa Vang']} value={value !== undefined ? value : picked} placeholder={placeholder} pill={pill} disabled={disabled} invalid={!!error} onChange={(v) => { setPicked(v); onChange?.(v) }} />
   else if (kind === 'search')
     control = (
       <div className="relative">
         <Search size={16} {...ic} className="absolute top-3 left-4 text-muted" />
-        <input onChange={(e) => onChange?.(e.target.value)} defaultValue={value} disabled={disabled} placeholder={placeholder} className={cn(fieldBase, 'h-10 rounded-full pr-4 pl-10', err)} />
+        <input onChange={(e) => onChange?.(e.target.value)} {...valueProps} disabled={disabled} placeholder={placeholder} className={cn(fieldBase, 'h-10 rounded-full pr-4 pl-10', err)} />
       </div>
     )
   else if (kind === 'password')
     control = (
       <div className="relative">
-        <input type={show ? 'text' : 'password'} onChange={(e) => onChange?.(e.target.value)} defaultValue={value} disabled={disabled} placeholder={placeholder} className={cn(fieldBase, 'h-10 rounded-tile pr-10 pl-3', err)} />
+        <input type={show ? 'text' : 'password'} onChange={(e) => onChange?.(e.target.value)} {...valueProps} disabled={disabled} placeholder={placeholder} className={cn(fieldBase, 'h-10 rounded-tile pr-10 pl-3', err)} />
         <button type="button" onClick={() => setShow(!show)} className="absolute top-3 right-3 text-muted">
           {show ? <EyeOff size={16} {...ic} /> : <Eye size={16} {...ic} />}
         </button>
       </div>
     )
   else
-    control = <input onChange={(e) => onChange?.(e.target.value)} defaultValue={value} disabled={disabled} placeholder={placeholder} className={cn(fieldBase, 'h-10 rounded-tile px-3', err)} />
+    control = <input type={kind === 'email' || kind === 'tel' ? kind : 'text'} onChange={(e) => onChange?.(e.target.value)} {...valueProps} disabled={disabled} placeholder={placeholder} className={cn(fieldBase, 'h-10 rounded-tile px-3', err)} />
   return (
     <label className={cn('block', disabled && 'opacity-50')}>
       {label && <span className="mb-1 block text-[12px] text-muted">{label}</span>}
@@ -600,10 +601,10 @@ export function Timeline({
             <span
               className={cn(
                 'relative z-10 flex items-center justify-center rounded-full text-[12px] font-semibold transition',
-                now ? 'size-8 bg-ink text-white ring-4 ring-ink/15' : 'size-8',
+                now && !bad ? 'size-8 bg-ink text-white ring-4 ring-ink/15' : 'size-8',
                 bad && 'bg-urgent text-white ring-4 ring-urgent/15',
-                done && 'bg-done text-white',
-                !done && !now && 'bg-surface text-muted',
+                done && !bad && 'bg-done text-white',
+                !done && !now && !bad && 'bg-surface text-muted',
               )}
             >
               {done ? <Check size={16} {...ic} /> : i + 1}

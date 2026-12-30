@@ -97,7 +97,7 @@ export default function DevMenu() {
   const version = useTicketVersion()
   const tickets = getTickets()
   const latestCode = tickets[0]?.id ?? DEMO_ID
-  const demo = getTicket(latestCode) ?? getTicket(DEMO_ID)!
+  const demo = getTicket(latestCode) ?? getTicket(DEMO_ID)
   const next = demo ? nextStatus(demo.status) : null
   const current = (typeof window !== 'undefined' ? window.location.pathname : '/').replace(/\/$/, '') || '/'
 
@@ -118,19 +118,22 @@ export default function DevMenu() {
       x: Math.max(12, Math.min(window.innerWidth - 60, x)),
       y: Math.max(12, Math.min(window.innerHeight - 60, y)),
     })
+    let initial = clamp(
+      window.innerWidth - 64,
+      window.innerHeight - (window.innerWidth < 768 ? 160 : 64),
+    )
     try {
       const saved = localStorage.getItem(POS_KEY)
       if (saved) {
         const parsed = JSON.parse(saved) as { x?: number; y?: number }
         if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
-          setPos(clamp(parsed.x, parsed.y))
-          return
+          initial = clamp(parsed.x, parsed.y)
         }
       }
     } catch {
       // ignore
     }
-    setPos(clamp(window.innerWidth - 64, window.innerHeight - (window.innerWidth < 768 ? 160 : 64)))
+    queueMicrotask(() => setPos(initial))
   }, [])
 
   useEffect(() => {

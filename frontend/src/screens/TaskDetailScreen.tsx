@@ -233,7 +233,7 @@ export default function TaskDetailScreen({ id }: { id: string }) {
 
   const photo = (
     <section className="animate-rise rounded-card bg-card p-2 shadow-card">
-      <EvidenceUploadCard state={loading ? 'scanning' : 'done'} imageUrl={tk.imageUrl} height={desktop ? 360 : 240} />
+      <EvidenceUploadCard state={loading ? 'scanning' : 'done'} imageUrl={tk?.imageUrl} height={desktop ? 360 : 240} />
     </section>
   )
   const ai = (

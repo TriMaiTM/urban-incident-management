@@ -16,8 +16,9 @@ import {
 } from 'lucide-react'
 import { Avatar, Button, EmptyState, IconChip, PillTab, Skeleton, cn, ic } from '../components/primitives'
 import { ModalDialog } from '../components/nav'
-import CitizenShell from './CitizenShell'
+import CitizenShell, { type CitizenToast } from './CitizenShell'
 import {
+  AUTH_CHANGE_EVENT,
   apiGetLeaderboard,
   apiGetMyRewards,
   apiGetRewardCatalog,
@@ -36,7 +37,7 @@ const PERIODS: { id: 'month' | 'quarter' | 'all'; label: string }[] = [
   { id: 'quarter', label: 'Quý này' },
   { id: 'all', label: 'Tất cả' },
 ]
-const DISTRICTS = ['Tất cả', 'Hải Châu', 'Thanh Khê', 'Sơn Trà', 'Ngũ Hành Sơn', 'Liên Chiểu', 'Cẩm Lệ']
+const DISTRICTS = ['Tất cả', 'Hải Châu', 'Thanh Khê', 'Sơn Trà', 'Ngũ Hành Sơn', 'Liên Chiểu', 'Cẩm Lệ', 'Hòa Vang']
 
 const categoryLabel: Record<string, string> = {
   VOUCHER: 'Voucher điện tử',
@@ -126,11 +127,11 @@ export default function LeaderboardScreen() {
   const [redeeming, setRedeeming] = useState(false)
   const [copiedCode, setCopiedCode] = useState<string | null>(null)
   const [printCert, setPrintCert] = useState<ApiRewardRedemptionOut | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, setToast] = useState<CitizenToast>(null)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
 
-  const say = useCallback((msg: string) => {
-    setToast(msg)
+  const say = useCallback((kind: 'success' | 'error' | 'info', msg: string) => {
+    setToast({ kind, text: msg })
     setTimeout(() => setToast(null), 2800)
   }, [])
 
@@ -148,14 +149,21 @@ export default function LeaderboardScreen() {
       setCatalog(cat)
       setMyRewards(mine)
     } catch (err) {
-      say(err instanceof Error ? err.message : 'Không thể tải dữ liệu vinh danh.')
+      say('error', err instanceof Error ? err.message : 'Không thể tải dữ liệu vinh danh.')
     } finally {
       setLoading(false)
     }
   }, [period, district, say])
 
   useEffect(() => {
-    void loadAll()
+    queueMicrotask(() => {
+      void loadAll()
+    })
+    const onAuth = () => {
+      void loadAll()
+    }
+    window.addEventListener(AUTH_CHANGE_EVENT, onAuth)
+    return () => window.removeEventListener(AUTH_CHANGE_EVENT, onAuth)
   }, [loadAll])
 
   const handleRedeem = async () => {
@@ -164,10 +172,10 @@ export default function LeaderboardScreen() {
     try {
       const created = await apiRedeemReward(confirmItem.code)
       setConfirmItem(null)
-      say(`Đổi thành công! Mã phần thưởng: ${created.voucher_code}`)
+      say('success', `Đổi thành công! Mã phần thưởng: ${created.voucher_code}`)
       await loadAll()
     } catch (err) {
-      say(err instanceof Error ? err.message : 'Không thể đổi phần thưởng lúc này.')
+      say('error', err instanceof Error ? err.message : 'Không thể đổi phần thưởng lúc này.')
     } finally {
       setRedeeming(false)
     }
@@ -520,7 +528,7 @@ export default function LeaderboardScreen() {
                             </p>
                           </div>
                           <div className="flex items-center gap-1.5">
-                            {r.reward_code === 'CERT_DIGITAL_CITIZEN' && (
+                            {catalog.find((c) => c.code === r.reward_code)?.is_printable_certificate && (
                               <Button size="sm" variant="subtle" icon={Printer} onClick={() => setPrintCert(r)}>
                                 In A4
                               </Button>

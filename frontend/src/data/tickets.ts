@@ -138,6 +138,9 @@ export type Ticket = {
   status: Status
   unit: string
   ktv?: string
+  citizenId?: string | null
+  assignedDepartmentId?: string | null
+  assignedTechnicianId?: string | null
   x: number
   y: number
   gps: Gps
@@ -158,16 +161,10 @@ export type Ticket = {
 }
 
 const MIN = 60_000
-const M_LAT = 111_320
 
 export const fromXY = (x: number, y: number): Gps => ({
-  lat: +(16.15 - (y / 100) * 0.15).toFixed(6),
-  lng: +(108.1 + (x / 100) * 0.2).toFixed(6),
-})
-
-const shiftEast = (g: Gps, meters: number): Gps => ({
-  lat: g.lat,
-  lng: +(g.lng + meters / (M_LAT * Math.cos((g.lat * Math.PI) / 180))).toFixed(6),
+  lat: +(16.13 - (y / 100) * 0.12).toFixed(6),
+  lng: +(108.12 + (x / 100) * 0.18).toFixed(6),
 })
 
 export function distanceM(a: Gps, b: Gps) {
@@ -201,25 +198,6 @@ const U: Record<Kind, string> = {
   light: 'Chiếu sáng đô thị',
 }
 
-/** Safe fallback object returned only by getTicket(id) when no ticket is loaded yet. Never included in getTickets(). */
-const EMPTY_PLACEHOLDER_TICKET: Ticket = {
-  id: DEMO_ID,
-  title: 'Chưa có phiếu sự cố',
-  address: 'Đà Nẵng',
-  district: 'Hải Châu',
-  kind: 'road',
-  priority: 'normal',
-  submittedAt: Date.now(),
-  status: 'SUBMITTED',
-  unit: U.road,
-  x: 50,
-  y: 50,
-  gps: { lat: 16.0678, lng: 108.2208 },
-  hash: hashOf('EMPTY'),
-  supporters: 0,
-  at: { SUBMITTED: Date.now() },
-}
-
 /* ---------- Lưu thay đổi trạng thái & Đồng bộ Backend ---------- */
 type Override = {
   status: Status
@@ -248,8 +226,8 @@ let cachedTechId: string | null = null
 export const isInitialBackendSyncDone = () => initialBackendSyncCompleted
 
 export function toXY(lat: number, lng: number): { x: number; y: number } {
-  const x = Math.max(6, Math.min(94, +(((lng - 108.1) / 0.2) * 100).toFixed(1)))
-  const y = Math.max(8, Math.min(92, +(((16.15 - lat) / 0.15) * 100).toFixed(1)))
+  const x = Math.max(4, Math.min(96, +(((lng - 108.12) / 0.18) * 100).toFixed(2)))
+  const y = Math.max(4, Math.min(96, +(((16.13 - lat) / 0.12) * 100).toFixed(2)))
   return { x, y }
 }
 
@@ -324,9 +302,6 @@ export function mapApiIncidentToTicket(inc: ApiIncidentOut | ApiIncidentDetailOu
       }
     }
   }
-  if (!gpsAfter && ['RESOLVED', 'CONFIRMED', 'CLOSED'].includes(inc.status)) {
-    gpsAfter = shiftEast(gps, 12)
-  }
   if ('feedback' in inc && inc.feedback?.rating) {
     rated = inc.feedback.rating
   }
@@ -369,6 +344,9 @@ export function mapApiIncidentToTicket(inc: ApiIncidentOut | ApiIncidentDetailOu
     status: inc.status,
     unit,
     ktv,
+    citizenId: inc.citizen_id ?? null,
+    assignedDepartmentId: inc.assigned_department_id ?? null,
+    assignedTechnicianId: inc.assigned_technician_id ?? null,
     x,
     y,
     gps,
@@ -395,6 +373,9 @@ export function upsertBackendIncident(inc: ApiIncidentOut | ApiIncidentDetailOut
     mapped.afterImageUrl = mapped.afterImageUrl ?? prev.afterImageUrl
     mapped.imageUrl = mapped.imageUrl ?? prev.imageUrl
     mapped.ktv = mapped.ktv ?? prev.ktv
+    mapped.citizenId = mapped.citizenId ?? prev.citizenId
+    mapped.assignedDepartmentId = mapped.assignedDepartmentId ?? prev.assignedDepartmentId
+    mapped.assignedTechnicianId = mapped.assignedTechnicianId ?? prev.assignedTechnicianId
     mapped.note = mapped.note ?? prev.note
     mapped.rated = mapped.rated ?? prev.rated
     mapped.gpsAfter = mapped.gpsAfter ?? prev.gpsAfter
@@ -514,15 +495,15 @@ export function getTickets(): Ticket[] {
   })
 }
 
-export const getTicket = (id: string): Ticket =>
-  getTickets().find((t) => t.id === id) ?? getTickets()[0] ?? EMPTY_PLACEHOLDER_TICKET
+export const getTicket = (id: string): Ticket | undefined =>
+  getTickets().find((t) => t.id === id)
 
 async function syncStatusMutationToBackend(
   id: string,
   cur: Ticket,
   status: Status,
   extra?: Partial<Override>,
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   try {
     if (status === 'ASSIGNED') {
       if (!cachedTechId) {
@@ -556,7 +537,7 @@ async function syncStatusMutationToBackend(
           note: `Giao việc cho ${unitName}`,
         })
         upsertBackendIncident(assigned)
-        return
+        return { ok: true }
       }
     } else if (status === 'IN_PROGRESS') {
       const updated = await apiUpdateIncidentStatus(id, {
@@ -564,7 +545,7 @@ async function syncStatusMutationToBackend(
         note: extra?.note || 'Kỹ thuật viên đã có mặt tại hiện trường và bắt đầu xử lý',
       })
       upsertBackendIncident(updated)
-      return
+      return { ok: true }
     } else if (status === 'RESOLVED') {
       if (cur.status !== 'IN_PROGRESS') {
         await apiUpdateIncidentStatus(id, {
@@ -581,7 +562,7 @@ async function syncStatusMutationToBackend(
         proof_image: proofFile,
       })
       upsertBackendIncident(updated)
-      return
+      return { ok: true }
     } else if (
       status === 'CONFIRMED' ||
       status === 'REJECTED' ||
@@ -599,7 +580,7 @@ async function syncStatusMutationToBackend(
               : 'Yêu cầu kỹ thuật viên xử lý lại hiện trường'),
       })
       upsertBackendIncident(updated)
-      return
+      return { ok: true }
     } else if (status === 'CLOSED') {
       await apiSubmitIncidentFeedback(id, {
         action: 'CONFIRM',
@@ -608,7 +589,7 @@ async function syncStatusMutationToBackend(
       })
       const detail = await apiGetIncidentDetail(id)
       upsertBackendIncident(detail)
-      return
+      return { ok: true }
     } else if (status === 'REOPENED' && cur.status === 'CONFIRMED') {
       await apiSubmitIncidentFeedback(id, {
         action: 'DISPUTE',
@@ -617,11 +598,23 @@ async function syncStatusMutationToBackend(
       })
       const detail = await apiGetIncidentDetail(id)
       upsertBackendIncident(detail)
-      return
+      return { ok: true }
     }
-  } catch {
-    // Keep optimistic state if backend call fails
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Không thể cập nhật trạng thái phiếu' }
   }
+}
+
+export async function setStatusAsync(
+  id: string,
+  status: Status,
+  extra?: Partial<Override>,
+): Promise<{ ok: boolean; error?: string }> {
+  if (typeof window === 'undefined') return { ok: false, error: 'Chưa sẵn sàng' }
+  const cur = getTicket(id)
+  if (!cur) return { ok: false, error: 'Không tìm thấy phiếu sự cố' }
+  return syncStatusMutationToBackend(id, cur, status, extra)
 }
 
 export function setStatus(id: string, status: Status, extra?: Partial<Override>) {
@@ -631,6 +624,7 @@ export function setStatus(id: string, status: Status, extra?: Partial<Override>)
   if (!cur) return
   const { proofFile, ...persistExtra } = extra ?? {}
   void proofFile
+  const prevOverride = o[id]
   o[id] = {
     ...(o[id] ?? { at: {} }),
     ...persistExtra,
@@ -640,7 +634,15 @@ export function setStatus(id: string, status: Status, extra?: Partial<Override>)
   localStorage.setItem(KEY, JSON.stringify(o))
   window.dispatchEvent(new Event(EVT))
 
-  void syncStatusMutationToBackend(id, cur, status, extra)
+  void syncStatusMutationToBackend(id, cur, status, extra).then((res) => {
+    if (!res.ok) {
+      const next = load()
+      if (prevOverride) next[id] = prevOverride
+      else delete next[id]
+      localStorage.setItem(KEY, JSON.stringify(next))
+      window.dispatchEvent(new Event(EVT))
+    }
+  })
 }
 
 export function resetTickets() {

@@ -1,26 +1,77 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { CheckCircle2, ChevronUp, Plus, Search, Siren, Users, Wrench, X } from 'lucide-react'
-import { Button, EmptyState, ErrorState, IconChip, StatusPill, Toast, cn, ic, type Level } from '../components/primitives'
+import { CheckCircle2, ChevronUp, History, Plus, Search, Siren, Users, Wrench, X } from 'lucide-react'
+import { Button, EmptyState, ErrorState, IconChip, Toast, cn, ic, type Level } from '../components/primitives'
 import { IncidentListItem, InputField, MapBentoViewport, MetricBentoCard } from '../components/data'
 import { CitizenTabBar, TopPillNav } from '../components/nav'
-import { agoText, getTickets, hydrateTicketDetail, levelOf, useTicketVersion, type Ticket } from '../data/tickets'
-import { apiVoteDuplicate } from '../lib/backend-api'
+import {
+  agoText,
+  getTickets,
+  isInitialBackendSyncDone,
+  levelOf,
+  upsertBackendIncident,
+  useTicketVersion,
+  type Ticket,
+} from '../data/tickets'
+import { apiGetIncidentDetail, apiVoteDuplicate } from '../lib/backend-api'
+import { build7DaySeries } from './citizenData'
 
 export type Kind = 'road' | 'flood' | 'tree' | 'trash' | 'light'
 export type Incident = {
-  code: string; title: string; address: string; district: string; time: string
-  kind: Kind; level: Level; x: number; y: number; lat: number; lng: number; supporters: number
+  code: string
+  title: string
+  address: string
+  district: string
+  time: string
+  submittedAt: number
+  completedAt?: number
+  status: Ticket['status']
+  kind: Kind
+  level: Level
+  x: number
+  y: number
+  lat: number
+  lng: number
+  supporters: number
+  imageUrl?: string
 }
-export const kindLabel: Record<Kind, string> = { road: 'Đường', flood: 'Ngập úng', tree: 'Cây đổ', trash: 'Rác', light: 'Đèn' }
+export const kindLabel: Record<Kind, string> = {
+  road: 'Đường',
+  flood: 'Ngập úng',
+  tree: 'Cây đổ',
+  trash: 'Rác',
+  light: 'Đèn',
+}
+
+const SEVEN_DAYS_MS = 7 * 86_400_000
+const THIRTY_DAYS_MS = 30 * 86_400_000
 
 const toIncident = (t: Ticket): Incident => ({
-  code: t.id, title: t.title, address: `${t.district}, Đà Nẵng`, district: t.district, time: agoText(t.submittedAt), kind: t.kind,
-  level: levelOf(t), x: t.x, y: t.y, lat: t.gps.lat, lng: t.gps.lng, supporters: t.supporters,
+  code: t.id,
+  title: t.title,
+  address: t.address || `${t.district}, Đà Nẵng`,
+  district: t.district,
+  time: agoText(t.submittedAt),
+  submittedAt: t.submittedAt,
+  completedAt: t.at.CLOSED ?? t.at.CONFIRMED ?? t.at.RESOLVED,
+  status: t.status,
+  kind: t.kind,
+  level: levelOf(t),
+  x: t.x,
+  y: t.y,
+  lat: t.gps.lat,
+  lng: t.gps.lng,
+  supporters: t.supporters,
+  imageUrl: t.imageUrl,
 })
+
 /** Sự cố công khai (không gồm phiếu bị từ chối), đọc từ nguồn dữ liệu chung. */
-export const getIncidents = (): Incident[] => getTickets().filter((t) => t.status !== 'REJECTED').map(toIncident)
+export const getIncidents = (): Incident[] =>
+  getTickets()
+    .filter((t) => t.status !== 'REJECTED')
+    .map(toIncident)
+
 export const incidents: Incident[] = getIncidents()
 
 export const districts = ['Tất cả quận', 'Hải Châu', 'Thanh Khê', 'Sơn Trà', 'Ngũ Hành Sơn', 'Liên Chiểu', 'Cẩm Lệ', 'Hòa Vang']
@@ -38,29 +89,95 @@ function useMedia(q: string) {
   return m
 }
 
-function FilterBar({ onDistrict, onKind, onStatus }: { onDistrict: (v: string) => void; onKind: (v: string) => void; onStatus: (v: string) => void }) {
+function FilterBar({
+  district,
+  kind,
+  status,
+  onDistrict,
+  onKind,
+  onStatus,
+  showAllHistory,
+  onToggleHistory,
+}: {
+  district: string
+  kind: string
+  status: string
+  onDistrict: (v: string) => void
+  onKind: (v: string) => void
+  onStatus: (v: string) => void
+  showAllHistory: boolean
+  onToggleHistory: () => void
+}) {
   return (
     <div className="flex gap-2 overflow-x-auto md:overflow-visible">
-      <div className="w-[150px] shrink-0 rounded-full shadow-card"><InputField pill kind="select" placeholder="Quận" value="Tất cả quận" options={districts} onChange={onDistrict} /></div>
-      <div className="w-[140px] shrink-0 rounded-full shadow-card"><InputField pill kind="select" placeholder="Loại" value="Tất cả loại" options={kinds} onChange={onKind} /></div>
-      <div className="w-[160px] shrink-0 rounded-full shadow-card"><InputField pill kind="select" placeholder="Tình trạng" value="Mọi tình trạng" options={statuses} onChange={onStatus} /></div>
+      <div className="w-[150px] shrink-0 rounded-full shadow-card">
+        <InputField pill kind="select" placeholder="Quận" value={district} options={districts} onChange={onDistrict} />
+      </div>
+      <div className="w-[140px] shrink-0 rounded-full shadow-card">
+        <InputField pill kind="select" placeholder="Loại" value={kind} options={kinds} onChange={onKind} />
+      </div>
+      <div className="w-[160px] shrink-0 rounded-full shadow-card">
+        <InputField pill kind="select" placeholder="Tình trạng" value={status} options={statuses} onChange={onStatus} />
+      </div>
+      <button
+        type="button"
+        onClick={onToggleHistory}
+        className={cn(
+          'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold shadow-card transition',
+          showAllHistory ? 'bg-ink text-white' : 'bg-card text-ink hover:bg-surface',
+        )}
+      >
+        <History size={14} {...ic} />
+        {showAllHistory ? 'Tất cả lịch sử' : '7 ngày gần nhất'}
+      </button>
     </div>
   )
 }
 
-function PinDetailCard({ item, supporters, onJoin, onClose }: { item: Incident; supporters: number; onJoin: () => void; onClose: () => void }) {
+function PinDetailCard({
+  item,
+  supporters,
+  voting,
+  voted,
+  onJoin,
+  onClose,
+}: {
+  item: Incident
+  supporters: number
+  voting: boolean
+  voted: boolean
+  onJoin: () => void
+  onClose: () => void
+}) {
   return (
     <section key={item.code} className="animate-rise rounded-card bg-card p-4 shadow-card">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-[16px] font-semibold tabular-nums">{item.code}</h2>
         <Button size="sm" variant="subtle" icon={X} onClick={onClose} />
       </div>
-      <IncidentListItem layout="card" kind={item.kind} title={item.title} address={item.address} time={item.time} level={item.level} />
+      <IncidentListItem
+        layout="card"
+        kind={item.kind}
+        imageUrl={item.imageUrl}
+        title={item.title}
+        address={item.address}
+        time={item.time}
+        level={item.level}
+      />
       <div className="mt-3 flex items-center justify-between gap-2">
-        <span className="flex items-center gap-2 text-[14px] font-semibold"><IconChip icon={Users} size={32} />{supporters}</span>
+        <span className="flex items-center gap-2 text-[14px] font-semibold">
+          <IconChip icon={Users} size={32} />
+          {supporters}
+        </span>
         <div className="flex gap-2">
-          <Button size="sm" variant="subtle" onClick={onJoin}>Tôi cũng gặp</Button>
-          <Button size="sm" onClick={() => { window.location.href = `/tracking/${item.code}` }}>Xem tiến độ</Button>
+          {item.level !== 'done' && (
+            <Button size="sm" variant="subtle" loading={voting} disabled={voted || voting} onClick={onJoin}>
+              {voted ? 'Đã xác nhận' : 'Tôi cũng gặp'}
+            </Button>
+          )}
+          <Button size="sm" onClick={() => { window.location.href = `/tracking/${item.code}` }}>
+            Xem tiến độ
+          </Button>
         </div>
       </div>
     </section>
@@ -69,94 +186,181 @@ function PinDetailCard({ item, supporters, onJoin, onClose }: { item: Incident; 
 
 export default function HomeScreen() {
   const desktop = useMedia('(min-width: 768px)')
-  const forced = new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state')
-  const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(forced === 'error')
+  const [failed, setFailed] = useState(false)
   const [district, setDistrict] = useState('Tất cả quận')
   const [kind, setKind] = useState('Tất cả loại')
   const [status, setStatus] = useState('Mọi tình trạng')
+  const [showAllHistory, setShowAllHistory] = useState(false)
   const [query, setQuery] = useState('')
   const [sel, setSel] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1)
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [joined, setJoined] = useState<Record<string, number>>({})
-  const [toast, setToast] = useState(false)
+  const [serverCounts, setServerCounts] = useState<Record<string, number>>({})
+  const [votedMap, setVotedMap] = useState<Record<string, boolean>>({})
+  const [votingCode, setVotingCode] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const [lookupError, setLookupError] = useState<string | null>(null)
   const [resetKey, setResetKey] = useState(0)
+  const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 900)
-    return () => clearTimeout(t)
+    const id = window.setInterval(() => setNowMs(Date.now()), 60_000)
+    return () => window.clearInterval(id)
   }, [])
 
   const version = useTicketVersion()
+  const loading = version === 0 && !isInitialBackendSyncDone()
+
+  const showToast = (kindTone: 'success' | 'error', text: string) => {
+    setToast({ kind: kindTone, text })
+    setTimeout(() => setToast(null), 2600)
+  }
+
   const all = useMemo(() => {
     void version
     return getIncidents()
   }, [version])
+
   const stat = useMemo(() => {
     void version
-    const ts = getTickets()
+    const cutoff = nowMs - THIRTY_DAYS_MS
+    const ts = getTickets().filter((t) => t.submittedAt >= cutoff)
+    const freshList = ts.filter((t) => ['SUBMITTED', 'TRIAGED'].includes(t.status))
+    const workingList = ts.filter((t) => ['ASSIGNED', 'IN_PROGRESS', 'REOPENED', 'RESOLVED'].includes(t.status))
+    const closedList = ts.filter((t) => ['CONFIRMED', 'CLOSED'].includes(t.status))
     return {
-      fresh: ts.filter((t) => ['SUBMITTED', 'TRIAGED'].includes(t.status)).length,
-      working: ts.filter((t) => ['ASSIGNED', 'IN_PROGRESS', 'REOPENED', 'RESOLVED'].includes(t.status)).length,
-      closed: ts.filter((t) => ['CONFIRMED', 'CLOSED'].includes(t.status)).length,
+      fresh: freshList.length,
+      working: workingList.length,
+      closed: closedList.length,
+      freshSeries: build7DaySeries(freshList.map((t) => t.submittedAt)),
+      workingSeries: build7DaySeries(workingList.map((t) => t.submittedAt)),
+      closedSeries: build7DaySeries(closedList.map((t) => t.at.CLOSED ?? t.at.CONFIRMED ?? t.submittedAt)),
     }
-  }, [version])
+  }, [version, nowMs])
+
   const list = useMemo(() => {
-    if (forced === 'empty') return []
-    return all.filter(
-      (i) =>
+    const sevenDaysAgo = nowMs - SEVEN_DAYS_MS
+    return all.filter((i) => {
+      const isDone = i.level === 'done'
+      if (!showAllHistory && status !== 'Hoàn tất' && isDone) {
+        const refTime = i.completedAt ?? i.submittedAt
+        if (refTime < sevenDaysAgo && sel !== i.code) return false
+      }
+      return (
         (district === 'Tất cả quận' || i.district === district) &&
         (kind === 'Tất cả loại' || kindLabel[i.kind] === kind) &&
-        (status === 'Mọi tình trạng' || (status === 'Hoàn tất' ? i.level === 'done' : i.level !== 'done')),
-    )
-  }, [all, district, kind, status, forced])
+        (status === 'Mọi tình trạng' || (status === 'Hoàn tất' ? isDone : !isDone))
+      )
+    })
+  }, [all, district, kind, status, showAllHistory, sel, nowMs])
 
   const code = query.trim().toUpperCase()
-  const match = all.find((i) => i.code === code)
-  const notFound = code.length >= 14 && !match
   useEffect(() => {
-    if (match) setSel(match.code)
-  }, [match])
-
-  const selected = list.find((i) => i.code === sel) ?? null
-  const clearFilters = () => { setDistrict('Tất cả quận'); setKind('Tất cả loại'); setStatus('Mọi tình trạng'); setResetKey((k) => k + 1) }
-  const choose = (c: string) => { setSel(c); setSheetOpen(false) }
-  const join = () => {
-    if (!selected) return
-    const targetCode = selected.code
-    if (joined[targetCode]) {
-      setToast(true)
-      setTimeout(() => setToast(false), 2000)
+    if (!code) return
+    const localMatch = all.find((i) => i.code === code)
+    if (localMatch) {
+      queueMicrotask(() => {
+        setLookupError(null)
+        setSel(localMatch.code)
+      })
       return
     }
-    setJoined((j) => ({ ...j, [targetCode]: 1 }))
-    setToast(true)
-    setTimeout(() => setToast(false), 2000)
-    void apiVoteDuplicate(targetCode)
-      .then(() => hydrateTicketDetail(targetCode))
-      .catch(() => {})
+    if (/^DN-\d{6}-[A-Z0-9]{4}$/.test(code)) {
+      let active = true
+      apiGetIncidentDetail(code)
+        .then((detail) => {
+          if (!active) return
+          const mapped = upsertBackendIncident(detail)
+          setShowAllHistory(true)
+          setSel(mapped.id)
+          setLookupError(null)
+        })
+        .catch(() => {
+          if (active) setLookupError('Mã không tồn tại')
+        })
+      return () => {
+        active = false
+      }
+    }
+    if (code.length >= 14) {
+      queueMicrotask(() => setLookupError('Mã không tồn tại'))
+    }
+  }, [code, all])
+
+  const selected = list.find((i) => i.code === sel) ?? all.find((i) => i.code === sel) ?? null
+  const clearFilters = () => {
+    setDistrict('Tất cả quận')
+    setKind('Tất cả loại')
+    setStatus('Mọi tình trạng')
+    setShowAllHistory(false)
+    setResetKey((k) => k + 1)
   }
-  const goReport = () => { window.location.href = '/report' }
+  const choose = (c: string) => {
+    setSel(c)
+    setSheetOpen(false)
+  }
+
+  const join = async () => {
+    if (!selected || votingCode || votedMap[selected.code]) return
+    const targetCode = selected.code
+    setVotingCode(targetCode)
+    try {
+      const res = await apiVoteDuplicate(targetCode)
+      setServerCounts((prev) => ({ ...prev, [targetCode]: res.duplicate_count }))
+      setVotedMap((prev) => ({ ...prev, [targetCode]: true }))
+      showToast('success', 'Đã xác nhận cùng gặp sự cố')
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Không thể xác nhận trùng lặp lúc này.')
+    } finally {
+      setVotingCode(null)
+    }
+  }
+
+  const goReport = () => {
+    window.location.href = '/report'
+  }
 
   const search = (
     <div className="rounded-full shadow-card md:w-[300px]">
-      <InputField kind="search" placeholder="Tìm mã phiếu" onChange={setQuery} error={notFound ? 'Mã không tồn tại' : undefined} />
+      <InputField
+        kind="search"
+        placeholder="Tìm mã phiếu"
+        value={query}
+        onChange={(v) => {
+          setQuery(v)
+          setLookupError(null)
+        }}
+        error={lookupError ?? undefined}
+      />
     </div>
   )
-  const filters = <FilterBar key={resetKey} onDistrict={setDistrict} onKind={setKind} onStatus={setStatus} />
+  const filters = (
+    <FilterBar
+      key={resetKey}
+      district={district}
+      kind={kind}
+      status={status}
+      onDistrict={setDistrict}
+      onKind={setKind}
+      onStatus={setStatus}
+      showAllHistory={showAllHistory}
+      onToggleHistory={() => setShowAllHistory((v) => !v)}
+    />
+  )
   const metrics = (
     <div className="grid grid-cols-3 gap-2 md:w-[640px] md:gap-4">
-      <MetricBentoCard compact dark title="Tiếp nhận" value={stat.fresh} icon={Plus} chart="bars" series={[3, 5, 4, 7, 6, 9, 12]} />
-      <MetricBentoCard compact title="Đang xử lý" value={stat.working} icon={Wrench} tone="high" chart="spark" series={[4, 6, 5, 8, 7, 9, 10]} />
-      <MetricBentoCard compact title="Đã hoàn tất" value={stat.closed} icon={CheckCircle2} tone="done" chart="bars" series={[2, 3, 5, 4, 6, 7, 9]} />
+      <MetricBentoCard compact dark title="Tiếp nhận (30 ngày)" value={stat.fresh} icon={Plus} chart="bars" series={stat.freshSeries} caption="30 ngày qua" />
+      <MetricBentoCard compact title="Đang xử lý" value={stat.working} icon={Wrench} tone="high" chart="spark" series={stat.workingSeries} caption="30 ngày qua" />
+      <MetricBentoCard compact title="Đã hoàn tất" value={stat.closed} icon={CheckCircle2} tone="done" chart="bars" series={stat.closedSeries} caption="30 ngày qua" />
     </div>
   )
 
   const emptyBlock = !loading && !failed && list.length === 0 && (
     <div className="animate-rise absolute top-1/2 left-1/2 z-20 w-[300px] -translate-x-1/2 -translate-y-1/2 rounded-card bg-card p-6 text-center shadow-card">
       <EmptyState icon={Search} text="Không có sự cố" />
-      <div className="mt-2 flex justify-center"><Button variant="subtle" onClick={clearFilters}>Xóa lọc</Button></div>
+      <div className="mt-2 flex justify-center">
+        <Button variant="subtle" onClick={clearFilters}>Xóa lọc</Button>
+      </div>
     </div>
   )
   const errorBlock = failed && (
@@ -180,6 +384,8 @@ export default function HomeScreen() {
     </span>
   )
 
+  const selectedIdx = selected ? list.findIndex((x) => x.code === selected.code) : -1
+
   return (
     <div className="fixed inset-0 overflow-hidden bg-page">
       <div className="absolute inset-0 [&>div]:rounded-none">
@@ -188,7 +394,7 @@ export default function HomeScreen() {
           image="/danang-map.png"
           controls={desktop ? 'bottom-left' : 'top'}
           pins={list}
-          selectedPin={selected ? list.indexOf(selected) : undefined}
+          selectedPin={selectedIdx >= 0 ? selectedIdx : undefined}
           onPinClick={(i) => setSel(list[i].code)}
           zoom={zoom}
           onZoom={(d) => setZoom((z) => (d === 0 ? 1 : Math.min(2, Math.max(1, z + d * 0.3))))}
@@ -212,10 +418,21 @@ export default function HomeScreen() {
 
       {selected && (
         <div className={cn('absolute z-30', desktop ? 'top-[210px] right-6 w-[380px]' : 'inset-x-4 bottom-[262px]')}>
-          <PinDetailCard item={selected} supporters={selected.supporters + (joined[selected.code] ?? 0)} onJoin={join} onClose={() => setSel(null)} />
+          <PinDetailCard
+            item={selected}
+            supporters={serverCounts[selected.code] ?? selected.supporters}
+            voting={votingCode === selected.code}
+            voted={Boolean(votedMap[selected.code])}
+            onJoin={() => void join()}
+            onClose={() => setSel(null)}
+          />
         </div>
       )}
-      {toast && <div className="absolute top-24 left-1/2 z-40 -translate-x-1/2 animate-rise md:top-28"><Toast kind="success" text="Đã cộng +1" /></div>}
+      {toast && (
+        <div className="absolute top-24 left-1/2 z-40 -translate-x-1/2 animate-rise md:top-28">
+          <Toast kind={toast.kind} text={toast.text} />
+        </div>
+      )}
 
       {desktop ? (
         <div className="absolute bottom-6 left-1/2 z-20 -translate-x-1/2">{hero}</div>
@@ -237,11 +454,16 @@ export default function HomeScreen() {
               {loading && [0, 1, 2].map((i) => <IncidentListItem key={i} state="loading" kind="road" title="" address="" time="" level="low" />)}
               {!loading && failed && <IncidentListItem state="error" kind="road" title="" address="" time="" level="low" />}
               {!loading && !failed && list.length === 0 && (
-                <div className="rounded-card bg-card"><EmptyState icon={Search} text="Không có sự cố" /><div className="flex justify-center pb-4"><Button variant="subtle" onClick={clearFilters}>Xóa lọc</Button></div></div>
+                <div className="rounded-card bg-card">
+                  <EmptyState icon={Search} text="Không có sự cố" />
+                  <div className="flex justify-center pb-4">
+                    <Button variant="subtle" onClick={clearFilters}>Xóa lọc</Button>
+                  </div>
+                </div>
               )}
               {!loading && !failed && list.map((i) => (
                 <div key={i.code} role="button" onClick={() => choose(i.code)} className="animate-rise">
-                  <IncidentListItem kind={i.kind} title={i.title} address={i.address} time={i.time} level={i.level} status={sel === i.code ? 'selected' : 'default'} />
+                  <IncidentListItem kind={i.kind} imageUrl={i.imageUrl} title={i.title} address={i.address} time={i.time} level={i.level} status={sel === i.code ? 'selected' : 'default'} />
                 </div>
               ))}
             </div>

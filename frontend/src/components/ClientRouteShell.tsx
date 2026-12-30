@@ -8,9 +8,13 @@ import { Button, IconChip } from './primitives'
 import {
   AUTH_CHANGE_EVENT,
   type ApiUserOut,
+  apiGetMe,
+  clearAuthSession,
   getAuthToken,
   getStoredUser,
 } from '../lib/backend-api'
+
+const DEV_MENU_ENABLED = process.env.NEXT_PUBLIC_ENABLE_DEV_MENU === 'true'
 
 type Role = 'CITIZEN' | 'DISPATCHER' | 'TECHNICIAN' | 'ADMIN'
 type RoutePolicy = 'PUBLIC' | 'ANY_AUTH' | Role
@@ -50,8 +54,23 @@ export default function ClientRouteShell({ children }: { children: ReactNode }) 
       setToken(getAuthToken())
       setUser(getStoredUser())
     }
-    syncAuth()
-    setMounted(true)
+    queueMicrotask(() => {
+      syncAuth()
+      setMounted(true)
+    })
+
+    if (getAuthToken()) {
+      void apiGetMe()
+        .then((fresh) => {
+          setUser(fresh)
+          setToken(getAuthToken())
+        })
+        .catch(() => {
+          // 401 is handled inside requestJson (clearAuthSession); keep transient network errors intact
+          syncAuth()
+        })
+    }
+
     window.addEventListener(AUTH_CHANGE_EVENT, syncAuth)
     window.addEventListener('storage', syncAuth)
     return () => {
@@ -88,7 +107,6 @@ export default function ClientRouteShell({ children }: { children: ReactNode }) 
             <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[12px] text-ink">{pathname}</code>…
           </p>
         </div>
-        <DevMenu />
       </div>
     )
   }
@@ -150,6 +168,7 @@ export default function ClientRouteShell({ children }: { children: ReactNode }) 
             <Button
               icon={LogIn}
               onClick={() => {
+                clearAuthSession()
                 window.location.href = `/auth/login?next=${encodeURIComponent(pathname)}`
               }}
             >
@@ -157,7 +176,6 @@ export default function ClientRouteShell({ children }: { children: ReactNode }) 
             </Button>
           </div>
         </div>
-        <DevMenu />
       </div>
     )
   }
@@ -165,7 +183,7 @@ export default function ClientRouteShell({ children }: { children: ReactNode }) 
   return (
     <>
       {children}
-      <DevMenu />
+      {DEV_MENU_ENABLED && <DevMenu />}
     </>
   )
 }

@@ -129,7 +129,7 @@ export default function TaskResolveScreen({ id }: { id: string }) {
     </div>
   )
 
-  const activeImageUrl = previewUrl ?? getTicket(task.id).afterImageUrl ?? getTicket(task.id).imageUrl
+  const activeImageUrl = previewUrl ?? getTicket(task.id)?.afterImageUrl ?? getTicket(task.id)?.imageUrl
 
   const photoBlock = (
     <section className="animate-rise rounded-card bg-card p-2 shadow-card">
