@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_SIZE_MB: int = 15
 
+    # Local Privacy Anonymization (Tier-1 YOLOv8n-ONNX with Haar Cascade fallback)
+    PRIVACY_ONNX_MODEL_PATH: str = "models/privacy_yolov8n.onnx"
+    PRIVACY_ONNX_CONF_THRESHOLD: float = 0.25
+    PRIVACY_ONNX_IOU_THRESHOLD: float = 0.45
+    PRIVACY_ONNX_INPUT_SIZE: int = 640
+
     # Rate Limiting & Proxy Trust
     ANALYZE_IMAGE_RATE_LIMIT_PER_MINUTE: int = 10
     TRUSTED_PROXIES: Union[List[str], str] = ""
