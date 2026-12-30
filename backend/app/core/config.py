@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     AI_PROVIDER: Literal["auto", "gemini", "deepseek"] = "auto"
     GEMINI_API_KEY: str = ""
     GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/openai"
-    GEMINI_VISION_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_VISION_MODEL: str = "gemini-2.5-flash"
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
     DEEPSEEK_VISION_MODEL: str = "deepseek-flash"

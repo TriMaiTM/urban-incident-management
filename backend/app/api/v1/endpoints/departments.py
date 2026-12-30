@@ -25,6 +25,11 @@ _DEPARTMENT_STATIONS: dict[str, tuple[float, float, str]] = {
     "CCS_DN": (108.2340, 16.0710, "Trạm Chiếu sáng · Sơn Trà"),
     "UBND_HC": (108.2215, 16.0695, "Trụ sở UBND Hải Châu"),
     "UBND_TK": (108.1890, 16.0660, "Trụ sở UBND Thanh Khê"),
+    "UBND_ST": (108.2410, 16.0850, "Trụ sở UBND Sơn Trà"),
+    "UBND_CL": (108.2035, 16.0175, "Trụ sở UBND Cẩm Lệ"),
+    "UBND_NHS": (108.2500, 16.0085, "Trụ sở UBND Ngũ Hành Sơn"),
+    "UBND_LC": (108.1510, 16.0735, "Trụ sở UBND Liên Chiểu"),
+    "UBND_HV": (108.1480, 15.9960, "Trụ sở UBND Hòa Vang"),
 }
 
 
@@ -37,6 +42,7 @@ class FieldUnitOut(BaseModel):
     lng: float
     lat: float
     crew_count: int
+    on_shift_count: int = 0
     active_incidents: int
     in_progress_incidents: int
     contact_phone: str | None = None
@@ -56,11 +62,19 @@ async def get_field_units(
     departments = list(dept_res.scalars().all())
 
     tech_res = await db.execute(
-        select(User.department_id, func.count(User.id))
-        .where(User.role == "TECHNICIAN", User.is_active.is_(True), User.department_id.is_not(None))
+        select(
+            User.department_id,
+            func.count(User.id),
+            func.count(User.id).filter(User.is_on_shift.is_(True)),
+        )
+        .where(User.role == "TECHNICIAN", User.is_locked.is_(False), User.department_id.is_not(None))
         .group_by(User.department_id)
     )
-    tech_counts = {row[0]: int(row[1]) for row in tech_res.all()}
+    tech_counts: dict[UUID, int] = {}
+    on_shift_counts: dict[UUID, int] = {}
+    for row in tech_res.all():
+        tech_counts[row[0]] = int(row[1])
+        on_shift_counts[row[0]] = int(row[2])
 
     inc_res = await db.execute(
         select(Incident.assigned_department_id, Incident.status, func.count(Incident.id))
@@ -106,7 +120,8 @@ async def get_field_units(
                 status=unit_status,
                 lng=lng,
                 lat=lat,
-                crew_count=max(tech_counts.get(dept.id, 0), 1),
+                crew_count=tech_counts.get(dept.id, 0),
+                on_shift_count=on_shift_counts.get(dept.id, 0),
                 active_incidents=active,
                 in_progress_incidents=in_prog,
                 contact_phone=dept.contact_phone,

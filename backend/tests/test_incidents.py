@@ -328,7 +328,8 @@ async def test_create_incident_success_danang(client: httpx.AsyncClient, mock_db
         assert "_anon.jpg" in data["anonymized_image_url"]
         media_types = [m["media_type"] for m in data["media"]]
         assert "BEFORE_ANONYMIZED" in media_types
-        assert "BEFORE_ORIGINAL" in media_types
+        # Decree 13: private BEFORE_ORIGINAL must never be exposed in public/citizen POST response
+        assert "BEFORE_ORIGINAL" not in media_types
 
         # 4. Background task AI triage scheduled
         mock_triage.assert_called_once()
@@ -534,9 +535,8 @@ async def test_get_incident_by_ticket_code_public(
     assert response.status_code == 200
     data = response.json()
 
-    # 1. PII citizen contact must be masked (0905***456)
-    assert data["citizen_contact"] == "0905***456"
-    assert data["citizen_contact"] != "0905123456"
+    # 1. Decree 13: unauthenticated public lookup must redact citizen_contact completely
+    assert data["citizen_contact"] is None
 
     # 2. BEFORE_ORIGINAL must be filtered out completely from public view
     media_list = data["media"]
@@ -749,10 +749,11 @@ async def test_process_incident_ai_triage_task_execution(
         created_at=datetime.now(timezone.utc),
     )
 
-    # Responses: 1. categories, 2. departments, 3. incident
+    # Responses: 1. categories, 2. departments, 3. incident pre-check, 4. incident post-check
     mock_db_session.execute_queue = [
         MockResult([category]),
         MockResult([department]),
+        MockResult(incident),
         MockResult(incident),
     ]
 
@@ -837,7 +838,7 @@ async def test_get_incident_detail_by_uuid(
     data = response.json()
     assert data["id"] == str(inc_id)
     assert data["ticket_code"] == "DN-202610-UUID1"
-    assert data["citizen_contact"] == "0905***456"
+    assert data["citizen_contact"] is None
 
 
 @pytest.mark.asyncio

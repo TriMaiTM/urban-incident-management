@@ -1,10 +1,12 @@
+from datetime import datetime, timezone
+import os
 from uuid import uuid4
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_access_token, get_password_hash, verify_password
@@ -17,6 +19,7 @@ from app.schemas.auth import (
     UserOut,
     UserProfileUpdateIn,
     UserRegisterIn,
+    UserShiftUpdateIn,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication & Profile"])
@@ -36,29 +39,34 @@ async def register(
     Đăng ký tài khoản mới bằng Email hoặc Số điện thoại + Mật khẩu.
     Mặc định vai trò của người dùng tạo mới là CITIZEN.
     """
-    # 1. Kiểm tra trùng email
-    if body.email:
-        existing_email = await db.execute(select(User).where(User.email == body.email))
+    # 1. Kiểm tra trùng email (không phân biệt hoa/thường)
+    normalized_email = body.email.strip().lower() if body.email else None
+    normalized_phone = body.phone.strip() if body.phone else None
+
+    if normalized_email:
+        existing_email = await db.execute(
+            select(User).where(func.lower(User.email) == normalized_email)
+        )
         if existing_email.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Email '{body.email}' đã được đăng ký trong hệ thống. Vui lòng đăng nhập hoặc chọn Quên mật khẩu."
+                detail=f"Email '{normalized_email}' đã được đăng ký trong hệ thống."
             )
 
     # 2. Kiểm tra trùng số điện thoại
-    if body.phone:
-        existing_phone = await db.execute(select(User).where(User.phone == body.phone))
+    if normalized_phone:
+        existing_phone = await db.execute(select(User).where(User.phone == normalized_phone))
         if existing_phone.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Số điện thoại '{body.phone}' đã được đăng ký trong hệ thống."
+                detail=f"Số điện thoại '{normalized_phone}' đã được đăng ký trong hệ thống."
             )
 
     # 3. Tạo người dùng mới
     new_user = User(
         id=uuid4(),
-        email=body.email,
-        phone=body.phone,
+        email=normalized_email,
+        phone=normalized_phone,
         full_name=body.full_name.strip(),
         password_hash=get_password_hash(body.password),
         auth_provider="LOCAL",
@@ -94,8 +102,9 @@ async def login(
     Trả về JWT Bearer token và thông tin vai trò của người dùng.
     """
     username = body.username.strip()
+    username_lower = username.lower()
     stmt = select(User).where(
-        or_(User.email == username, User.phone == username)
+        or_(func.lower(User.email) == username_lower, User.phone == username)
     )
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
@@ -138,18 +147,19 @@ async def login_with_google(
     """
     token_str = body.id_token.strip()
 
-    # Hỗ trợ chế độ dev/mock khi DEBUG = True phục vụ testing local
-    if settings.DEBUG and token_str.startswith("mock_google_token:"):
-        mock_email = token_str.split(":", 1)[1].strip()
+    # Only allow mock_google_token inside automated pytest runs (never in dev/prod runtime)
+    if os.getenv("PYTEST_CURRENT_TEST") and token_str.startswith("mock_google_token:"):
+        mock_email = token_str.split(":", 1)[1].strip().lower()
         google_email = mock_email
         google_name = mock_email.split("@")[0].replace(".", " ").capitalize()
         google_picture = "https://lh3.googleusercontent.com/a/default-user"
     else:
-        # Xác minh token trực tiếp với Google tokeninfo endpoint
+        # Verify token directly with Google tokeninfo endpoint using safe query params
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 res = await client.get(
-                    f"https://oauth2.googleapis.com/tokeninfo?id_token={token_str}"
+                    "https://oauth2.googleapis.com/tokeninfo",
+                    params={"id_token": token_str},
                 )
                 if res.status_code != 200:
                     raise HTTPException(
@@ -157,13 +167,31 @@ async def login_with_google(
                         detail="Google ID Token không hợp lệ hoặc đã hết hạn."
                     )
                 payload = res.json()
-                google_email = payload.get("email")
+                configured_client_id = (settings.GOOGLE_CLIENT_ID or "").strip()
+                if not configured_client_id or configured_client_id.lower().startswith("your_"):
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Máy chủ chưa cấu hình GOOGLE_CLIENT_ID hợp lệ để xác thực Google OAuth.",
+                    )
+                if payload.get("aud") != configured_client_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Google ID Token không khớp ứng dụng đã đăng ký (aud mismatch).",
+                    )
+                email_verified = payload.get("email_verified")
+                if email_verified not in (True, "true", "True"):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Địa chỉ email Google chưa được xác minh."
+                    )
+                raw_email = payload.get("email")
+                google_email = raw_email.strip().lower() if isinstance(raw_email, str) else None
                 google_name = payload.get("name") or google_email
                 google_picture = payload.get("picture")
-        except httpx.RequestError as e:
+        except httpx.RequestError:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Không thể kết nối đến máy chủ Google để xác thực: {str(e)}"
+                detail="Không thể kết nối đến máy chủ Google để xác thực. Vui lòng thử lại sau."
             )
 
     if not google_email:
@@ -173,7 +201,7 @@ async def login_with_google(
         )
 
     # Kiểm tra xem user đã tồn tại theo email chưa
-    stmt = select(User).where(User.email == google_email)
+    stmt = select(User).where(func.lower(User.email) == google_email)
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 
@@ -194,6 +222,11 @@ async def login_with_google(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Tài khoản của bạn đã bị khóa bởi quản trị viên."
+            )
+        if user.auth_provider == "LOCAL" and user.role in {"ADMIN", "DISPATCHER", "TECHNICIAN"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Tài khoản cán bộ nội bộ bắt buộc đăng nhập bằng mật khẩu."
             )
         # Cập nhật avatar mới nếu có
         if google_picture and not user.avatar_url:
@@ -282,4 +315,23 @@ async def change_my_password(
     db.add(current_user)
     await db.commit()
     return {"message": "Đổi mật khẩu thành công."}
+
+
+@router.patch(
+    "/shift",
+    response_model=UserOut,
+    summary="Cập nhật trạng thái nhận ca / kết thúc ca trực của cán bộ hiện trường",
+)
+async def update_my_shift(
+    body: UserShiftUpdateIn,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles(["TECHNICIAN", "DISPATCHER", "ADMIN"])),
+) -> UserOut:
+    """Lưu trạng thái nhận ca/kết thúc ca trực thật vào PostgreSQL để IOC theo dõi."""
+    current_user.is_on_shift = body.is_on_shift
+    current_user.shift_started_at = datetime.now(timezone.utc) if body.is_on_shift else None
+    db.add(current_user)
+    await db.commit()
+    await db.refresh(current_user)
+    return UserOut.model_validate(current_user)
 

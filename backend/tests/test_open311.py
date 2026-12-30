@@ -357,7 +357,8 @@ async def test_open311_create_request_with_media_url():
             media_obj = next((o for o in mock_session.added if isinstance(o, IncidentMedia)), None)
             assert media_obj is not None
             assert media_obj.file_url == "https://example.com/tree.jpg"
-            assert media_obj.media_type == "BEFORE_ANONYMIZED"
+            # Untrusted external media_url must be saved as non-public BEFORE_ORIGINAL until blurred
+            assert media_obj.media_type == "BEFORE_ORIGINAL"
     finally:
         app.dependency_overrides.pop(get_db, None)
 

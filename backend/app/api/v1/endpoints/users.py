@@ -94,12 +94,16 @@ async def create_user_by_admin(
 ) -> UserOut:
     """Quản trị viên tạo mới tài khoản người dùng / cán bộ điều phối / kỹ thuật viên."""
     if body.email:
-        existing_email = await db.execute(select(User).where(User.email == body.email))
+        normalized_email = body.email.strip().lower()
+        existing_email = await db.execute(
+            select(User).where(func.lower(User.email) == normalized_email)
+        )
         if existing_email.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Email '{body.email}' đã tồn tại trong hệ thống.",
+                detail=f"Email '{normalized_email}' đã tồn tại trong hệ thống.",
             )
+        body.email = normalized_email
 
     if body.phone:
         existing_phone = await db.execute(select(User).where(User.phone == body.phone))
@@ -159,6 +163,12 @@ async def update_user_by_admin(
             detail="Quản trị viên không thể tự khóa tài khoản của chính mình.",
         )
 
+    if body.role is not None and target_user.id == current_user.id and body.role != current_user.role:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Quản trị viên không thể tự hạ quyền của chính mình.",
+        )
+
     if body.phone is not None and body.phone.strip() != (target_user.phone or ""):
         clean_phone = body.phone.strip()
         dup_phone = await db.execute(
@@ -171,13 +181,14 @@ async def update_user_by_admin(
             )
         target_user.phone = clean_phone
 
-    if body.department_id is not None:
-        dept = await db.get(Department, body.department_id)
-        if not dept:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Không tìm thấy đơn vị với ID '{body.department_id}'.",
-            )
+    if "department_id" in body.model_fields_set:
+        if body.department_id is not None:
+            dept = await db.get(Department, body.department_id)
+            if not dept:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Không tìm thấy đơn vị với ID '{body.department_id}'.",
+                )
         target_user.department_id = body.department_id
 
     if body.full_name is not None and body.full_name.strip():

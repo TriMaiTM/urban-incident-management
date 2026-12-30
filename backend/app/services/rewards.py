@@ -5,8 +5,15 @@ from __future__ import annotations
 import secrets
 import string
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TypedDict
+
+try:
+    from zoneinfo import ZoneInfo
+
+    _VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+except Exception:
+    _VN_TZ = timezone(timedelta(hours=7))
 
 VERIFIED_STATUSES: set[str] = {
     "TRIAGED",
@@ -119,12 +126,17 @@ def generate_voucher_code() -> str:
 
 
 def _is_self_cancelled(incident: object) -> bool:
+    citizen_id = getattr(incident, "citizen_id", None)
     history = getattr(incident, "history", None) or []
     for h in history:
         if getattr(h, "to_status", None) == "REJECTED":
-            note = str(getattr(h, "note", "") or "").lower()
-            if "tự hủy" in note:
+            actor_id = getattr(h, "actor_id", None)
+            if citizen_id is not None and actor_id is not None and actor_id == citizen_id:
                 return True
+            if actor_id is None:
+                note = str(getattr(h, "note", "") or "").strip().lower()
+                if note == "công dân tự hủy phản ánh":
+                    return True
     return False
 
 
@@ -221,7 +233,14 @@ def aggregate_citizen_points(
     for inc in ordered:
         pts, reasons, kind = evaluate_incident_points(inc)
         created_at = getattr(inc, "created_at", None)
-        day_key = created_at.strftime("%Y-%m-%d") if isinstance(created_at, datetime) else "unknown"
+        if isinstance(created_at, datetime):
+            if created_at.tzinfo is None:
+                local_dt = created_at.replace(tzinfo=timezone.utc).astimezone(_VN_TZ)
+            else:
+                local_dt = created_at.astimezone(_VN_TZ)
+            day_key = local_dt.strftime("%Y-%m-%d")
+        else:
+            day_key = "unknown"
 
         if kind == "verified":
             verified_count += 1

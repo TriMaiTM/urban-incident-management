@@ -92,7 +92,7 @@ async def create_request(
     - Sinh mã tra cứu service_request_id chuẩn DN-YYYYMM-XXXX.
     - Ghi nhận Incident, IncidentHistory, và IncidentMedia (nếu có media_url).
     """
-    # 1. Xác thực service_code
+    # 1. Xác thực service_code và trạng thái kích hoạt
     cat_stmt = select(Category).where(Category.code == payload.service_code)
     cat_res = await db.execute(cat_stmt)
     category = cat_res.scalar_one_or_none()
@@ -101,6 +101,20 @@ async def create_request(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Không tìm thấy dịch vụ công với service_code '{payload.service_code}'.",
         )
+    if getattr(category, "is_active", True) is False:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Danh mục dịch vụ '{payload.service_code}' hiện đang tạm ngưng tiếp nhận.",
+        )
+
+    # Validate media_url scheme to block javascript: / unsafe schemes (Decree 13 & XSS safety)
+    if payload.media_url:
+        clean_media_url = payload.media_url.strip()
+        if not (clean_media_url.startswith("https://") or clean_media_url.startswith("http://")):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="media_url chỉ chấp nhận đường dẫn hợp lệ http:// hoặc https://.",
+            )
 
     # 2. Hàng rào địa lý PostGIS (chú ý thứ tự longitude trước, latitude sau)
     point_geom = ST_SetSRID(ST_MakePoint(payload.long, payload.lat), 4326)
@@ -131,9 +145,13 @@ async def create_request(
             break
         service_request_id = _generate_code()
 
-    # 4. Tạo bản ghi Incident
+    # 4. Tạo bản ghi Incident (tôn trọng SLA & đơn vị mặc định của danh mục)
     incident_id = uuid4()
-    sla_due_at = calculate_sla_due_at("NORMAL", now)
+    cat_sla_hours = getattr(category, "default_sla_hours", None)
+    if isinstance(cat_sla_hours, int) and cat_sla_hours > 0:
+        sla_due_at = now + timedelta(hours=cat_sla_hours)
+    else:
+        sla_due_at = calculate_sla_due_at("NORMAL", now)
     contact_parts = [
         p
         for p in [
@@ -151,6 +169,7 @@ async def create_request(
         title=f"Phản ánh Open311: {category.name}",
         description=payload.description,
         category_id=category.id,
+        assigned_department_id=getattr(category, "default_department_id", None),
         priority="NORMAL",
         status="SUBMITTED",
         channel="WEB",
@@ -174,12 +193,12 @@ async def create_request(
     )
     db.add(history)
 
-    # 6. Nếu payload.media_url
+    # 6. Untrusted external media_url is stored as BEFORE_ORIGINAL (non-public) until downloaded & blurred
     if payload.media_url:
         media = IncidentMedia(
             incident_id=incident_id,
-            media_type="BEFORE_ANONYMIZED",
-            file_url=payload.media_url,
+            media_type="BEFORE_ORIGINAL",
+            file_url=payload.media_url.strip(),
             created_at=now,
         )
         db.add(media)
@@ -272,7 +291,7 @@ def _incident_to_open311_item(incident: Incident) -> Open311RequestItemOut:
     summary="Tra cứu danh sách yêu cầu dịch vụ theo chuẩn Open311 GeoReport v2",
 )
 async def list_requests(
-    service_code: str | None = Query(None, description="Lọc theo mã dịch vụ công (예: FLOODING, ROAD_DAMAGE)"),
+    service_code: str | None = Query(None, description="Lọc theo mã dịch vụ công (ví dụ: FLOODING, ROAD_DAMAGE)"),
     status_filter: str | None = Query(None, alias="status", description="Lọc theo trạng thái Open311: open hoặc closed"),
     start_date: datetime | None = Query(None, description="Từ thời điểm"),
     end_date: datetime | None = Query(None, description="Đến thời điểm"),

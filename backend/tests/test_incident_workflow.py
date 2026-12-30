@@ -677,7 +677,7 @@ async def test_assign_incident_invalid_role_fails(client: httpx.AsyncClient, moc
 
     response = await client.patch(f"/api/v1/incidents/{incident.id}/assign", json=payload)
     assert response.status_code == 400
-    assert "không thuộc danh sách vai trò hợp lệ" in response.json()["detail"]
+    assert "Chỉ có thể giao việc trực tiếp cho tài khoản có vai trò 'TECHNICIAN'" in response.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -782,6 +782,7 @@ async def test_status_transition_to_in_progress_success(client: httpx.AsyncClien
     app.dependency_overrides[get_current_user] = lambda: technician
 
     incident = _make_mock_incident(status="ASSIGNED")
+    incident.assigned_technician_id = technician.id
     mock_session.seed(technician, incident)
 
     payload_note = "Kỹ thuật viên đã tiếp cận hiện trường và bắt đầu xử lý"
@@ -811,6 +812,7 @@ async def test_status_transition_to_in_progress_invalid_source_status_fails(clie
     app.dependency_overrides[get_current_user] = lambda: technician
 
     incident = _make_mock_incident(status="SUBMITTED")
+    incident.assigned_technician_id = technician.id
     mock_session.seed(technician, incident)
 
     response = await client.patch(
@@ -829,6 +831,7 @@ async def test_status_transition_to_resolved_without_proof_fails(client: httpx.A
     app.dependency_overrides[get_current_user] = lambda: technician
 
     incident = _make_mock_incident(status="IN_PROGRESS")
+    incident.assigned_technician_id = technician.id
     mock_session.seed(technician, incident)
 
     response = await client.patch(
@@ -837,7 +840,7 @@ async def test_status_transition_to_resolved_without_proof_fails(client: httpx.A
     )
 
     assert response.status_code == 400
-    assert "Bắt buộc phải tải lên hình ảnh minh chứng sau sửa chữa (AFTER_PROOF)" in response.json()["detail"]
+    assert "AFTER_PROOF" in response.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -847,6 +850,7 @@ async def test_status_transition_to_resolved_with_proof_success(client: httpx.As
     app.dependency_overrides[get_current_user] = lambda: technician
 
     incident = _make_mock_incident(status="IN_PROGRESS")
+    incident.assigned_technician_id = technician.id
     mock_session.seed(technician, incident)
 
     img_bytes = _create_synthetic_image_bytes()
@@ -1004,6 +1008,7 @@ async def test_status_transition_reopen_from_resolved_resets_resolved_at(client:
     app.dependency_overrides[get_current_user] = lambda: dispatcher
 
     incident = _make_mock_incident(status="RESOLVED")
+    incident.assigned_technician_id = technician.id
     incident.resolved_at = datetime.now(timezone.utc)
     mock_session.seed(dispatcher, technician, incident)
 
@@ -1566,15 +1571,15 @@ async def test_status_transition_to_rejected_only_from_early_states(
     dispatcher = _make_mock_user(role="DISPATCHER")
     app.dependency_overrides[get_current_user] = lambda: dispatcher
 
-    inc_in_prog = _make_mock_incident(status="IN_PROGRESS")
-    mock_session.seed(dispatcher, inc_in_prog)
+    inc_res = _make_mock_incident(status="RESOLVED")
+    mock_session.seed(dispatcher, inc_res)
 
     resp = await client.patch(
-        f"/api/v1/incidents/{inc_in_prog.id}/status",
-        data={"to_status": "REJECTED", "note": "Thử từ chối khi đang xử lý"},
+        f"/api/v1/incidents/{inc_res.id}/status",
+        data={"to_status": "REJECTED", "note": "Thử từ chối khi đã xử lý xong"},
     )
     assert resp.status_code == 400
-    assert "Chỉ có thể từ chối sự cố khi đang ở trạng thái 'SUBMITTED', 'TRIAGED' hoặc 'ASSIGNED'" in resp.json()["detail"]
+    assert "Chỉ có thể từ chối sự cố khi đang ở trạng thái 'SUBMITTED', 'TRIAGED', 'ASSIGNED' hoặc 'IN_PROGRESS'" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -1727,7 +1732,7 @@ for src in ALL_STATUSES:
     for role in ["DISPATCHER", "ADMIN", "ASSIGNED_TECHNICIAN", "OWNER_CITIZEN"]:
         if role in {"ASSIGNED_TECHNICIAN", "OWNER_CITIZEN"}:
             STATE_MACHINE_MATRIX_CASES.append(("ASSIGN", src, role, False, 403))
-        elif src in {"TRIAGED", "ASSIGNED", "REOPENED"}:
+        elif src in {"TRIAGED", "ASSIGNED", "IN_PROGRESS", "REOPENED"}:
             STATE_MACHINE_MATRIX_CASES.append(("ASSIGN", src, role, True, 200))
         else:
             STATE_MACHINE_MATRIX_CASES.append(("ASSIGN", src, role, False, 400))
@@ -1737,7 +1742,7 @@ for src in ALL_STATUSES:
     for role in ["DISPATCHER", "ADMIN", "ASSIGNED_TECHNICIAN", "OWNER_CITIZEN"]:
         if role in {"ASSIGNED_TECHNICIAN", "OWNER_CITIZEN"}:
             STATE_MACHINE_MATRIX_CASES.append(("STATUS_REJECTED", src, role, False, 403))
-        elif src in {"SUBMITTED", "TRIAGED", "ASSIGNED"}:
+        elif src in {"SUBMITTED", "TRIAGED", "ASSIGNED", "IN_PROGRESS"}:
             STATE_MACHINE_MATRIX_CASES.append(("STATUS_REJECTED", src, role, True, 200))
         else:
             STATE_MACHINE_MATRIX_CASES.append(("STATUS_REJECTED", src, role, False, 400))

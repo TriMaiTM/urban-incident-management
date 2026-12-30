@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal, Optional
 from uuid import UUID
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 class UserRegisterIn(BaseModel):
@@ -30,6 +30,26 @@ class UserProfileUpdateIn(BaseModel):
     full_name: Optional[str] = Field(None, min_length=2, max_length=255, description="Họ và tên mới")
     phone: Optional[str] = Field(None, min_length=9, max_length=15, description="Số điện thoại mới")
     avatar_url: Optional[str] = Field(None, max_length=500, description="Đường dẫn ảnh đại diện mới")
+
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        clean = v.strip()
+        if not clean:
+            return ""
+        if not (
+            clean.startswith("https://")
+            or clean.startswith("http://")
+            or clean.startswith("/uploads/")
+        ):
+            raise ValueError("avatar_url chỉ chấp nhận đường dẫn http://, https:// hoặc /uploads/.")
+        return clean
+
+
+class UserShiftUpdateIn(BaseModel):
+    is_on_shift: bool = Field(..., description="Trạng thái nhận ca trực (True: đang trực, False: kết thúc ca)")
 
 
 class PasswordChangeIn(BaseModel):
@@ -72,6 +92,8 @@ class UserOut(BaseModel):
     department_id: Optional[UUID] = None
     avatar_url: Optional[str] = None
     is_locked: bool = False
+    is_on_shift: bool = False
+    shift_started_at: Optional[datetime] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -83,9 +105,13 @@ class UserOut(BaseModel):
             d = dict(data)
             if d.get("is_locked") is None:
                 d["is_locked"] = False
+            if d.get("is_on_shift") is None:
+                d["is_on_shift"] = False
             return d
         if hasattr(data, "is_locked") and getattr(data, "is_locked") is None:
             setattr(data, "is_locked", False)
+        if hasattr(data, "is_on_shift") and getattr(data, "is_on_shift") is None:
+            setattr(data, "is_on_shift", False)
         return data
 
 
