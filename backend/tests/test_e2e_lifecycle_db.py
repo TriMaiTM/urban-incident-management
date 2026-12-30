@@ -163,7 +163,7 @@ async def test_live_db_end_to_end_full_lifecycle(client: httpx.AsyncClient, tmp_
 
         tech_login = await client.post(
             "/api/v1/auth/login",
-            json={"username": "technician@danang.gov.vn", "password": "Password123@"},
+            json={"username": "tech.thoatnuoc@danang.gov.vn", "password": "Password123@"},
         )
         assert tech_login.status_code == 200, tech_login.text
         tech_body = tech_login.json()

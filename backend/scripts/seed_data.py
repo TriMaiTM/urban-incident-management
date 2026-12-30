@@ -153,7 +153,7 @@ async def seed_all_data():
                 "dept": "UBND_HC"
             },
             {
-                "email": "technician@danang.gov.vn",
+                "email": "tech.thoatnuoc@danang.gov.vn",
                 "phone": "0905000003",
                 "full_name": "Kỹ Thuật Viên Thoát Nước (CTN_DN)",
                 "role": "TECHNICIAN",

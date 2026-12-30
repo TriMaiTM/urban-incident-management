@@ -363,7 +363,7 @@ async function requestJson<T>(
 export const ROLE_DEMO_EMAILS: Record<'CITIZEN' | 'DISPATCHER' | 'TECHNICIAN' | 'ADMIN', string> = {
   CITIZEN: 'citizen@danang.gov.vn',
   DISPATCHER: 'dispatcher@danang.gov.vn',
-  TECHNICIAN: 'technician@danang.gov.vn',
+  TECHNICIAN: 'tech.thoatnuoc@danang.gov.vn',
   ADMIN: 'admin@danang.gov.vn',
 }
 
