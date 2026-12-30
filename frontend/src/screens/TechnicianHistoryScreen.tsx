@@ -5,7 +5,7 @@ import { CheckCircle2, Clock, Image as ImageIcon, MapPin, Package, Percent, Wren
 import { EmptyState, PillTab, StatusPill, cn, ic } from '../components/primitives'
 import { MetricBentoCard } from '../components/data'
 import { agoText, clock, getTickets, useTicketVersion } from '../data/tickets'
-import { plan } from './technicianData'
+import { isTaskForCurrentUser } from './technicianData'
 import TechnicianShell from './TechnicianShell'
 
 type Job = {
@@ -47,29 +47,41 @@ const DAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
 
 export default function TechnicianHistoryScreen() {
   const version = useTicketVersion()
-  const jobs: Job[] = useMemo(
-    () =>
-      getTickets()
-        .filter((t) => ['RESOLVED', 'CONFIRMED', 'CLOSED', 'REOPENED'].includes(t.status))
-        .map((t) => {
-          const doneAt = t.at.RESOLVED ?? t.submittedAt
-          const matsList = plan[t.kind].materials
-          return {
-            code: t.id,
-            title: t.title,
-            address: t.address,
-            time: `${agoText(doneAt)} trước · ${clock(doneAt)}`,
-            doneAt,
-            mats: matsList.join(', '),
-            matCount: matsList.length,
-            ok: t.status !== 'REOPENED',
-            beforeUrl: t.imageUrl,
-            afterUrl: t.afterImageUrl ?? t.imageUrl,
+  const jobs: Job[] = useMemo(() => {
+    void version
+    return getTickets()
+      .filter((t) => ['RESOLVED', 'CONFIRMED', 'CLOSED', 'REOPENED'].includes(t.status) && isTaskForCurrentUser(t))
+      .map((t) => {
+        const doneAt = t.at.RESOLVED ?? t.submittedAt
+        let matsText = 'Chưa ghi nhận vật tư'
+        let matCount = 0
+        if (t.note) {
+          const marker = '. Vật tư: '
+          const idx = t.note.indexOf(marker)
+          if (idx !== -1) {
+            const rest = t.note.slice(idx + marker.length)
+            const dotIdx = rest.lastIndexOf('. ')
+            const rawMats = (dotIdx !== -1 ? rest.slice(0, dotIdx) : rest).trim()
+            if (rawMats) {
+              matsText = rawMats
+              matCount = rawMats.split(',').filter((x) => x.trim()).length
+            }
           }
-        }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [version],
-  )
+        }
+        return {
+          code: t.id,
+          title: t.title,
+          address: t.address,
+          time: `${agoText(doneAt)} trước · ${clock(doneAt)}`,
+          doneAt,
+          mats: matsText,
+          matCount,
+          ok: t.status !== 'REOPENED',
+          beforeUrl: t.imageUrl,
+          afterUrl: t.afterImageUrl,
+        }
+      })
+  }, [version])
   const [filter, setFilter] = useState('Tất cả')
 
   const data = useMemo(() => {

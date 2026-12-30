@@ -57,23 +57,22 @@ type UnitRow = { id?: string; code: string; name: string; email: string; phone: 
 export default function SettingsScreen() {
   const ticketVer = useTicketVersion()
   const [catRows, setCatRows] = useState<CatRow[]>([])
-  const [sla, setSla] = useState<Record<string, string>>(
+  const [sla] = useState<Record<string, string>>(
     Object.fromEntries(slaFields.map((f) => [f.key, f.def])),
   )
-  const [errs, setErrs] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const [units, setUnits] = useState<UnitRow[]>([])
   const [adding, setAdding] = useState(false)
   const [nu, setNu] = useState({ name: '', email: '', phone: '' })
   const [ne, setNe] = useState<Record<string, string>>({})
-  const [toast, setToast] = useState<null | { kind: 'success' | 'info'; text: string }>(null)
+  const [toast, setToast] = useState<null | { kind: 'success' | 'info' | 'error'; text: string }>(null)
   const timer = useRef<number | undefined>(undefined)
 
-  const say = (text: string) => {
-    setToast({ kind: 'success', text })
+  const say = (text: string, kind: 'success' | 'info' | 'error' = 'success') => {
+    setToast({ kind, text })
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setToast(null), 2200)
+    timer.current = window.setTimeout(() => setToast(null), 2600)
   }
 
   useEffect(() => {
@@ -121,27 +120,25 @@ export default function SettingsScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticketVer])
 
-  const saveSla = async () => {
-    const e: Record<string, string> = {}
-    slaFields.forEach((f) => {
-      const v = Number(sla[f.key])
-      if (!Number.isInteger(v) || v < 1 || v > 168) e[f.key] = 'Từ 1 đến 168 giờ'
-    })
-    const v = slaFields.map((f) => Number(sla[f.key]))
-    if (!Object.keys(e).length && !(v[0] < v[1] && v[1] < v[2] && v[2] < v[3])) {
-      e.order = 'Thời hạn phải tăng dần: Khẩn cấp < Cao < Trung bình < Thấp'
-    }
-    setErrs(e)
-    setFailed(false)
-    if (Object.keys(e).length) return
+  const saveCategorySla = async () => {
+    const editableCats = catRows.filter((c) => c.id && c.slaHours >= 1)
     setSaving(true)
-    await new Promise((r) => setTimeout(r, 400))
-    setSaving(false)
-    if (new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state') === 'error') {
+    setFailed(false)
+    try {
+      await Promise.all(
+        editableCats.map((c) =>
+          apiUpdateCategory(c.id!, {
+            default_sla_hours: c.slaHours,
+          }),
+        ),
+      )
+      say('Đã lưu định mức SLA danh mục vào PostgreSQL')
+    } catch (err) {
       setFailed(true)
-      return
+      say(err instanceof Error ? err.message : 'Không thể lưu định mức SLA danh mục', 'error')
+    } finally {
+      setSaving(false)
     }
-    say('Đã lưu cấu hình SLA')
   }
 
   const addUnit = () => {
@@ -173,7 +170,7 @@ export default function SettingsScreen() {
         say('Đã thêm đơn vị vào PostgreSQL')
       })
       .catch((err) => {
-        say(err instanceof Error ? err.message : 'Không thể thêm đơn vị')
+        say(err instanceof Error ? err.message : 'Không thể thêm đơn vị', 'error')
       })
   }
 
@@ -188,21 +185,14 @@ export default function SettingsScreen() {
       <section className={card}>
         <div className="mb-4 flex items-center justify-between">
           <div>
-            <h2 className="text-[16px] font-semibold">Thời hạn SLA (giờ)</h2>
-            <p className="text-[12px] text-muted">Thời gian tối đa để xử lý theo mức độ ưu tiên</p>
+            <h2 className="text-[16px] font-semibold">Khung thời hạn SLA theo mức ưu tiên</h2>
+            <p className="text-[12px] text-muted">Quy chuẩn cố định trên backend (Khẩn cấp 4h · Cao 12h · Trung bình 24h · Thấp 48h)</p>
           </div>
-          <Button icon={Save} loading={saving} onClick={saveSla}>
-            Lưu SLA
-          </Button>
+          <span className="inline-flex h-7 items-center rounded-full bg-surface px-3 text-[12px] font-semibold text-muted">Chỉ đọc</span>
         </div>
         {failed && (
           <div role="alert" className="mb-4 rounded-tile bg-urgent/10 p-3 text-[14px] text-urgent">
             Không lưu được, vui lòng thử lại.
-          </div>
-        )}
-        {errs.order && (
-          <div role="alert" className="mb-4 rounded-tile bg-urgent/10 p-3 text-[14px] text-urgent">
-            {errs.order}
           </div>
         )}
         <div className="grid grid-cols-4 gap-4">
@@ -215,20 +205,14 @@ export default function SettingsScreen() {
               <div className="flex items-end gap-2">
                 <input
                   type="number"
-                  min={1}
-                  max={168}
                   value={sla[f.key]}
-                  disabled={saving}
-                  onChange={(e) => setSla((s) => ({ ...s, [f.key]: e.target.value }))}
+                  disabled
+                  readOnly
                   aria-label={`SLA ${f.label}`}
-                  className={cn(
-                    'h-14 w-full min-w-0 rounded-tile bg-card text-center text-[32px] font-bold tabular-nums outline-none focus:ring-2 focus:ring-ink disabled:opacity-50',
-                    errs[f.key] && 'ring-2 ring-urgent',
-                  )}
+                  className="h-14 w-full min-w-0 rounded-tile bg-card text-center text-[32px] font-bold tabular-nums opacity-80 outline-none"
                 />
                 <span className="pb-3 text-[14px] text-muted">giờ</span>
               </div>
-              {errs[f.key] && <p className="mt-1 text-[12px] text-urgent">{errs[f.key]}</p>}
             </div>
           ))}
         </div>
@@ -236,7 +220,12 @@ export default function SettingsScreen() {
 
       <div className="grid grid-cols-2 gap-4">
         <section className={card}>
-          <h2 className="mb-4 text-[16px] font-semibold">Danh mục sự cố ({catRows.length})</h2>
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className="text-[16px] font-semibold">Danh mục sự cố ({catRows.length})</h2>
+            <Button size="sm" icon={Save} loading={saving} disabled={saving || catRows.length === 0} onClick={() => void saveCategorySla()}>
+              Lưu SLA danh mục
+            </Button>
+          </div>
           <div className="overflow-hidden rounded-tile">
             <table className="w-full text-left text-[14px]">
               <thead>
@@ -260,7 +249,23 @@ export default function SettingsScreen() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-[12px] font-semibold tabular-nums">{c.slaHours} giờ</td>
+                    <td className="px-4 py-3 text-[12px] font-semibold tabular-nums">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          max={168}
+                          value={c.slaHours}
+                          aria-label={`SLA ${c.name}`}
+                          onChange={(e) => {
+                            const val = Math.max(1, Math.min(168, Number(e.target.value) || 1))
+                            setCatRows((l) => l.map((x) => (x.code === c.code ? { ...x, slaHours: val } : x)))
+                          }}
+                          className="h-8 w-16 rounded-tile bg-surface px-2 text-center text-[13px] font-semibold outline-none focus:ring-2 focus:ring-ink"
+                        />
+                        <span>giờ</span>
+                      </div>
+                    </td>
                     <td className="px-4 py-3 font-semibold text-ink tabular-nums">
                       {c.code === 'OTHER' ? 0 : realCountByKind[c.kind] ?? 0}
                     </td>
@@ -283,7 +288,7 @@ export default function SettingsScreen() {
                                 setCatRows((l) =>
                                   l.map((x) => (x.code === c.code ? { ...x, on: !nextOn } : x)),
                                 )
-                                say(err instanceof Error ? err.message : 'Không thể cập nhật danh mục')
+                                say(err instanceof Error ? err.message : 'Không thể cập nhật danh mục', 'error')
                               })
                           } else {
                             say(c.on ? `Đã ẩn danh mục ${c.name}` : `Đã bật danh mục ${c.name}`)

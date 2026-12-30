@@ -959,6 +959,7 @@ export interface ApiFieldUnitOut {
   lng: number
   lat: number
   crew_count: number
+  on_shift_count?: number
   active_incidents: number
   in_progress_incidents: number
   contact_phone: string | null
@@ -1021,7 +1022,7 @@ export async function apiUpdateUserByAdmin(
     full_name?: string
     phone?: string
     role?: 'CITIZEN' | 'DISPATCHER' | 'TECHNICIAN' | 'ADMIN'
-    department_id?: string
+    department_id?: string | null
     is_locked?: boolean
   },
 ): Promise<ApiUserOut> {

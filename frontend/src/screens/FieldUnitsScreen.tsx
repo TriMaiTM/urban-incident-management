@@ -47,8 +47,8 @@ export default function FieldUnitsScreen() {
         apiListIncidents({ page: 1, page_size: 30 }),
       ])
       setUnits(unitList)
-      const actionable = incPage.items.filter(
-        (i) => !['CLOSED', 'REJECTED', 'CONFIRMED'].includes(i.status),
+      const actionable = incPage.items.filter((i) =>
+        ['TRIAGED', 'ASSIGNED', 'IN_PROGRESS', 'REOPENED'].includes(i.status),
       )
       const list = actionable.length > 0 ? actionable : incPage.items
       setIncidents(list)
@@ -66,7 +66,9 @@ export default function FieldUnitsScreen() {
   }, [showToast])
 
   useEffect(() => {
-    loadData()
+    queueMicrotask(() => {
+      void loadData()
+    })
   }, [loadData])
 
   const activeIncident = useMemo(
@@ -287,7 +289,9 @@ export default function FieldUnitsScreen() {
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       <span className="inline-flex h-6 items-center gap-1 rounded-full bg-surface px-2.5 text-[12px] font-medium">
                         <Users size={12} {...ic} />
-                        {u.crew_count} kỹ thuật viên
+                        {u.on_shift_count !== undefined
+                          ? `${u.on_shift_count}/${u.crew_count} đang trực`
+                          : `${u.crew_count} kỹ thuật viên`}
                       </span>
                       <span className="inline-flex h-6 items-center gap-1 rounded-full bg-surface px-2.5 text-[12px] font-medium">
                         Đang giữ {u.active_incidents} phiếu

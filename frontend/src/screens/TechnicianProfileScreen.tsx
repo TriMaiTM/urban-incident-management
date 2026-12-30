@@ -5,7 +5,7 @@ import { BatteryMedium, Crosshair, Phone, RefreshCw, Signal, Smartphone, type Lu
 import type { ComponentType } from 'react'
 import { IconChip, cn, ic } from '../components/primitives'
 import TechnicianShell, { type TechToast } from './TechnicianShell'
-import { getStoredUser } from '../lib/backend-api'
+import { apiGetMe, apiUpdateShift, getStoredUser } from '../lib/backend-api'
 import { isInitialBackendSyncDone } from '../data/tickets'
 import { reverseGeocodeDaNang } from '../components/GoongBentoMap'
 
@@ -66,7 +66,17 @@ function Stat({ icon, label, value, tone = 'neutral', off }: { icon: ComponentTy
 }
 
 export default function TechnicianProfileScreen() {
-  const [shift, setShift] = useState<{ on: boolean; startedAt: number }>(() => readShiftState())
+  const [shift, setShift] = useState<{ on: boolean; startedAt: number }>(() => {
+    const stored = getStoredUser()
+    if (stored && typeof stored.is_on_shift === 'boolean') {
+      return {
+        on: stored.is_on_shift,
+        startedAt: stored.shift_started_at ? new Date(stored.shift_started_at).getTime() : 0,
+      }
+    }
+    return readShiftState()
+  })
+  const [shiftBusy, setShiftBusy] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
   const [netType, setNetType] = useState<string>(() => {
@@ -82,6 +92,22 @@ export default function TechnicianProfileScreen() {
   const shiftWindow = getShiftWindowLabel()
   const synced = isInitialBackendSyncDone()
   const on = shift.on
+
+  useEffect(() => {
+    let active = true
+    apiGetMe()
+      .then((me) => {
+        if (!active) return
+        setShift({
+          on: Boolean(me.is_on_shift),
+          startedAt: me.shift_started_at ? new Date(me.shift_started_at).getTime() : 0,
+        })
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   useEffect(() => {
     if (!on) return
@@ -174,19 +200,32 @@ export default function TechnicianProfileScreen() {
     }
   }, [on])
 
-  const flip = () => {
+  const flip = async () => {
+    if (shiftBusy) return
     const nextOn = !on
-    const nextState = { on: nextOn, startedAt: nextOn ? Date.now() : shift.startedAt }
-    setShift(nextState)
-    if (nextOn) setElapsedSec(0)
+    setShiftBusy(true)
     try {
-      localStorage.setItem(SHIFT_STORAGE_KEY, JSON.stringify(nextState))
-    } catch {
-      // ignore
+      const updated = await apiUpdateShift(nextOn)
+      const nextState = {
+        on: Boolean(updated.is_on_shift),
+        startedAt: updated.shift_started_at ? new Date(updated.shift_started_at).getTime() : Date.now(),
+      }
+      setShift(nextState)
+      if (nextOn) setElapsedSec(0)
+      setToast({
+        kind: nextOn ? 'success' : 'info',
+        text: nextOn ? 'Bạn đã sẵn sàng nhận nhiệm vụ' : 'Đã chuyển sang nghỉ ca',
+      })
+    } catch (err) {
+      setToast({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không thể cập nhật trạng thái trực ban.',
+      })
+    } finally {
+      setShiftBusy(false)
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setToast(null), 2600)
     }
-    setToast({ kind: nextOn ? 'success' : 'info', text: nextOn ? 'Bạn đã sẵn sàng nhận nhiệm vụ' : 'Đã chuyển sang nghỉ ca' })
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setToast(null), 2200)
   }
   const h = Math.floor(elapsedSec / 3600), m = Math.floor((elapsedSec % 3600) / 60), s = elapsedSec % 60
 
@@ -194,10 +233,11 @@ export default function TechnicianProfileScreen() {
     <TechnicianShell title="Trực ban" subtitle={`${userName} · Kỹ thuật viên hiện trường`} toast={toast}>
       <div className="grid gap-4 md:grid-cols-[1.4fr_1fr]">
         <button
-          onClick={flip}
+          onClick={() => void flip()}
+          disabled={shiftBusy}
           role="switch"
           aria-checked={on}
-          className={cn('relative flex min-h-[320px] flex-col justify-between overflow-hidden rounded-card p-6 text-left shadow-card transition-colors duration-500 active:scale-[.99] md:min-h-[420px] md:p-8', on ? 'bg-ink text-white' : 'bg-low text-ink')}
+          className={cn('relative flex min-h-[320px] flex-col justify-between overflow-hidden rounded-card p-6 text-left shadow-card transition-colors duration-500 active:scale-[.99] disabled:opacity-70 md:min-h-[420px] md:p-8', on ? 'bg-ink text-white' : 'bg-low text-ink')}
         >
           <div className="flex items-center justify-between">
             <span className={cn('inline-flex h-8 items-center gap-2 rounded-full px-3 text-[12px] font-semibold', on ? 'bg-white/10' : 'bg-white/50')}>

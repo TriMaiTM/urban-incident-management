@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Clock, Download, FilterX, Search } from 'lucide-react'
 import { Button, EmptyState, PillTab, StatusPill, cn, ic, levelLabel, type Level } from '../components/primitives'
 import { getTickets, kindLabel, levelOf, remainingSec, statusLabel, useTicketVersion, type Ticket } from '../data/tickets'
@@ -18,12 +18,21 @@ const filters = ['Tất cả', ...lv.map((l) => levelLabel[l])]
 
 export default function IncidentsScreen() {
   const version = useTicketVersion()
-  const rows: Row[] = useMemo(() => getTickets().map((t) => ({
-    code: t.id, type: kindLabel[t.kind], street: t.address, district: t.district, level: levelOf(t), unit: t.unit, sla: slaText(t), status: statusLabel[t.status],
-  })), [version])
-  const forcedEmpty = new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state') === 'empty'
+  const rows: Row[] = useMemo(() => {
+    void version
+    return getTickets().map((t) => ({
+      code: t.id,
+      type: kindLabel[t.kind],
+      street: t.address,
+      district: t.district,
+      level: levelOf(t),
+      unit: t.unit,
+      sla: slaText(t),
+      status: statusLabel[t.status],
+    }))
+  }, [version])
   const [filter, setFilter] = useState('Tất cả')
-  const [q, setQ] = useState(forcedEmpty ? 'zzz' : '')
+  const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
   const [toast, setToast] = useState<ToastState>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -32,13 +41,22 @@ export default function IncidentsScreen() {
     const k = q.trim().toLowerCase()
     return rows.filter((r) => (filter === 'Tất cả' || levelLabel[r.level] === filter) && (!k || `${r.code} ${r.type} ${r.street} ${r.district} ${r.unit} ${r.status}`.toLowerCase().includes(k)))
   }, [rows, filter, q])
-  useEffect(() => setPage(1), [filter, q])
   const pages = Math.max(1, Math.ceil(list.length / PAGE))
-  const view = list.slice((page - 1) * PAGE, page * PAGE)
+  const safePage = Math.min(page, pages)
+  const view = list.slice((safePage - 1) * PAGE, safePage * PAGE)
+
+  const csvCell = (val: string) => `"${val.replace(/"/g, '""')}"`
 
   const exportCsv = () => {
     if (!list.length) return
-    const csv = ['Mã phiếu,Loại,Vị trí,Quận,Mức,Trạng thái,Đội,Hạn SLA', ...list.map((r) => [r.code, r.type, r.street, r.district, levelLabel[r.level], r.status, r.unit, r.sla].join(','))].join('\n')
+    const csv = [
+      'Mã phiếu,Loại,Vị trí,Quận,Mức,Trạng thái,Đội,Hạn SLA',
+      ...list.map((r) =>
+        [r.code, r.type, r.street, r.district, levelLabel[r.level], r.status, r.unit, r.sla]
+          .map(csvCell)
+          .join(','),
+      ),
+    ].join('\n')
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }))
     a.download = 'so-bo-su-co.csv'
@@ -53,10 +71,10 @@ export default function IncidentsScreen() {
     <DispatcherShell title="Sổ bộ" subtitle={`${list.length} / ${rows.length} phiếu`} toast={toast} actions={<Button size="lg" icon={Download} onClick={exportCsv} disabled={!list.length}>Xuất file</Button>}>
       <section className="animate-rise rounded-card bg-card p-4 shadow-card">
         <div className="flex items-center justify-between gap-4">
-          <div className="overflow-x-auto"><PillTab items={filters} value={filter} onChange={setFilter} tone="ink" /></div>
+          <div className="overflow-x-auto"><PillTab items={filters} value={filter} onChange={(v) => { setFilter(v); setPage(1) }} tone="ink" /></div>
           <label className="flex h-10 w-[300px] shrink-0 items-center gap-2 rounded-full bg-surface px-4 focus-within:ring-2 focus-within:ring-ink">
             <Search size={16} {...ic} className="text-muted" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm mã phiếu, đường, đội…" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted" />
+            <input value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} placeholder="Tìm mã phiếu, đường, đội…" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted" />
           </label>
         </div>
 
@@ -94,13 +112,13 @@ export default function IncidentsScreen() {
 
         {view.length > 0 && (
           <div className="mt-4 flex items-center justify-between">
-            <p className="text-[12px] text-muted tabular-nums">Hiển thị {(page - 1) * PAGE + 1}–{(page - 1) * PAGE + view.length} trong {list.length} phiếu</p>
+            <p className="text-[12px] text-muted tabular-nums">Hiển thị {(safePage - 1) * PAGE + 1}–{(safePage - 1) * PAGE + view.length} trong {list.length} phiếu</p>
             <div className="flex items-center gap-1">
-              <button disabled={page === 1} onClick={() => setPage(page - 1)} aria-label="Trang trước" className="flex size-8 items-center justify-center rounded-full bg-surface transition hover:bg-page disabled:opacity-40"><ChevronLeft size={16} {...ic} /></button>
+              <button disabled={safePage === 1} onClick={() => setPage(safePage - 1)} aria-label="Trang trước" className="flex size-8 items-center justify-center rounded-full bg-surface transition hover:bg-page disabled:opacity-40"><ChevronLeft size={16} {...ic} /></button>
               {nums.map((n) => (
-                <button key={n} onClick={() => setPage(n)} className={cn('size-8 rounded-full text-[12px] font-semibold transition', n === page ? 'bg-ink text-white' : 'text-muted hover:bg-surface')}>{n}</button>
+                <button key={n} onClick={() => setPage(n)} className={cn('size-8 rounded-full text-[12px] font-semibold transition', n === safePage ? 'bg-ink text-white' : 'text-muted hover:bg-surface')}>{n}</button>
               ))}
-              <button disabled={page === pages} onClick={() => setPage(page + 1)} aria-label="Trang sau" className="flex size-8 items-center justify-center rounded-full bg-surface transition hover:bg-page disabled:opacity-40"><ChevronRight size={16} {...ic} /></button>
+              <button disabled={safePage === pages} onClick={() => setPage(safePage + 1)} aria-label="Trang sau" className="flex size-8 items-center justify-center rounded-full bg-surface transition hover:bg-page disabled:opacity-40"><ChevronRight size={16} {...ic} /></button>
             </div>
           </div>
         )}

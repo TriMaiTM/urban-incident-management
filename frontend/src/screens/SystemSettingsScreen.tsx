@@ -160,7 +160,8 @@ export default function SystemSettingsScreen() {
     try {
       const saved = localStorage.getItem('urbana.core_settings')
       if (saved) {
-        setCoreConfig((prev) => ({ ...prev, ...(JSON.parse(saved) as Partial<typeof prev>) }))
+        const parsed = JSON.parse(saved) as Partial<typeof coreConfig>
+        queueMicrotask(() => setCoreConfig((prev) => ({ ...prev, ...parsed })))
       }
     } catch {
       // ignore
@@ -298,16 +299,20 @@ export default function SystemSettingsScreen() {
     isDirtyRef.current = false
     const draft = loadAllDrafts()[selectedZone.id]
     if (draft && Array.isArray(draft.points)) {
-      setPoints(draft.points)
-      setMode(draft.mode ?? 'draw')
-      setDraftSavedAt(draft.updatedAt)
-      setHistory([])
+      queueMicrotask(() => {
+        setPoints(draft.points)
+        setMode(draft.mode ?? 'draw')
+        setDraftSavedAt(draft.updatedAt)
+        setHistory([])
+      })
       return
     }
     const rawPts = extractPrimaryRing(selectedZone.geometry)
-    setPoints(rawPts)
-    setDraftSavedAt(null)
-    setHistory([])
+    queueMicrotask(() => {
+      setPoints(rawPts)
+      setDraftSavedAt(null)
+      setHistory([])
+    })
   }, [selectedZone])
 
   // Auto-save progress to localStorage whenever user edits or draws points so they can close & resume anytime

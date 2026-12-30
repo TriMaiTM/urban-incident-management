@@ -7,6 +7,7 @@ import { EvidenceUploadCard, MapBentoViewport, Timeline } from '../components/da
 import { TechnicianNav } from '../components/nav'
 import {
   DEFAULT_TECH_ORIGIN,
+  MATERIAL_CATALOG,
   buildDefaultAuditPlan,
   fetchOsrmRoute,
   fmtClock,
@@ -19,7 +20,8 @@ import {
   type OsrmRouteResult,
   type TechAuditPlan,
 } from './technicianData'
-import { getTicket, hydrateTicketDetail, setStatus, useTicketVersion } from '../data/tickets'
+import { getTicket, hydrateTicketDetail, upsertBackendIncident, useTicketVersion } from '../data/tickets'
+import { apiUpdateIncidentStatus } from '../lib/backend-api'
 
 function LiveClockBadge({ initialRemaining, frozen }: { initialRemaining: number; frozen?: boolean }) {
   const [elapsed, setElapsed] = useState(0)
@@ -44,7 +46,10 @@ export default function TaskDetailScreen({ id }: { id: string }) {
   }, [id, version])
   const tk = getTicket(id)
   const [loading, setLoading] = useState(true)
-  const [toast, setToast] = useState(false)
+  const [toast, setToast] = useState<null | { kind: 'success' | 'error' | 'info'; text: string }>(null)
+  const [actionBusy, setActionBusy] = useState(false)
+  const [returnOpen, setReturnOpen] = useState(false)
+  const [returnReason, setReturnReason] = useState('')
   const p = plan[task?.kind ?? 'road']
   const defaultSteps = task?.aiSteps ?? p.steps
   const defaultMaterials = task?.aiMaterials ?? p.materials
@@ -147,10 +152,46 @@ export default function TaskDetailScreen({ id }: { id: string }) {
 
   const arrived = task.startedAt ?? null
   const started = task.status === 'IN_PROGRESS'
-  const start = () => {
-    setStatus(task.id, 'IN_PROGRESS')
-    setToast(true)
-    setTimeout(() => setToast(false), 2200)
+  const canReturn = ['ASSIGNED', 'IN_PROGRESS', 'REOPENED'].includes(task.status)
+  const showToast = (kind: 'success' | 'error' | 'info', text: string) => {
+    setToast({ kind, text })
+    setTimeout(() => setToast(null), 2800)
+  }
+  const start = async () => {
+    if (actionBusy) return
+    setActionBusy(true)
+    try {
+      const updated = await apiUpdateIncidentStatus(task.id, {
+        to_status: 'IN_PROGRESS',
+        note: 'Kỹ thuật viên đã có mặt tại hiện trường và bắt đầu xử lý',
+      })
+      upsertBackendIncident(updated)
+      showToast('success', 'Đã ghi nhận có mặt và bắt đầu xử lý')
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Không thể bắt đầu xử lý phiếu.')
+    } finally {
+      setActionBusy(false)
+    }
+  }
+  const returnToIoc = async () => {
+    const clean = returnReason.trim()
+    if (clean.length < 5 || actionBusy) {
+      showToast('error', 'Nhập lý do trả phiếu tối thiểu 5 ký tự')
+      return
+    }
+    setActionBusy(true)
+    try {
+      await apiUpdateIncidentStatus(task.id, {
+        to_status: 'TRIAGED',
+        note: clean,
+      })
+      showToast('info', 'Đã trả phiếu về IOC để điều phối lại')
+      window.location.href = '/technician/tasks'
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Không thể trả phiếu về IOC.')
+    } finally {
+      setActionBusy(false)
+    }
   }
 
   const commitAudit = (next: TechAuditPlan) => {
@@ -331,6 +372,25 @@ export default function TaskDetailScreen({ id }: { id: string }) {
                 <Plus size={13} {...ic} />Thêm
               </button>
             </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {MATERIAL_CATALOG[task.kind]
+                .filter((item) => !audit.materials.some((m) => m.text.trim().toLowerCase() === item.toLowerCase()))
+                .map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() =>
+                      commitAudit({
+                        ...audit,
+                        materials: [...audit.materials, { text: item, checked: true }],
+                      })
+                    }
+                    className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white/80 transition hover:bg-white/20 hover:text-white"
+                  >
+                    + {item}
+                  </button>
+                ))}
+            </div>
           </div>
 
           <div>
@@ -458,7 +518,7 @@ export default function TaskDetailScreen({ id }: { id: string }) {
 
   return (
     <div className="min-h-screen bg-page pb-32">
-      {toast && <div className="fixed top-6 left-1/2 z-50 -translate-x-1/2 animate-rise"><Toast kind="success" text="Đã ghi nhận có mặt" /></div>}
+      {toast && <div className="fixed top-6 left-1/2 z-50 -translate-x-1/2 animate-rise"><Toast kind={toast.kind} text={toast.text} /></div>}
       <div className="mx-auto flex w-full max-w-[1440px] gap-4 p-4">
         <div className="hidden shrink-0 md:block"><TechnicianNav mode="rail" /></div>
         <div className="min-w-0 flex-1">
@@ -480,21 +540,44 @@ export default function TaskDetailScreen({ id }: { id: string }) {
         </div>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center bg-gradient-to-t from-page via-page/90 to-transparent p-4 pt-8 md:pl-[80px]">
-        <div className="w-full max-w-[560px] [&>button]:w-full">
-          {started ? (
-            <div className="animate-rise flex h-14 items-center justify-between rounded-full bg-ink pr-2 pl-6 text-white shadow-card">
-              <span className="flex items-center gap-3 text-[14px] font-semibold">
-                <span className="relative flex size-3"><span className="absolute inset-0 animate-pulse-soft rounded-full bg-white" /><span className="relative size-3 rounded-full bg-white" /></span>
-                Đang xử lý · Có mặt {arrived}
-              </span>
-              <Button variant="subtle" icon={Check} onClick={() => { window.location.href = `/technician/tasks/${task.id}/resolve` }}>Nghiệm thu</Button>
+      <div className="fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-2 bg-gradient-to-t from-page via-page/90 to-transparent p-4 pt-8 md:pl-[80px]">
+        {returnOpen && canReturn && (
+          <div className="w-full max-w-[560px] animate-rise space-y-2 rounded-card bg-card p-3 shadow-card ring-1 ring-urgent/40">
+            <input
+              type="text"
+              value={returnReason}
+              disabled={actionBusy}
+              onChange={(e) => setReturnReason(e.target.value)}
+              placeholder="Lý do trả phiếu về IOC (sai đơn vị, thiếu thiết bị…)"
+              className="h-10 w-full rounded-tile bg-surface px-3 text-[13px] outline-none focus:ring-2 focus:ring-ink"
+            />
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="subtle" disabled={actionBusy} onClick={() => { setReturnOpen(false); setReturnReason('') }}>Hủy</Button>
+              <Button size="sm" variant="danger" loading={actionBusy} disabled={actionBusy || returnReason.trim().length < 5} onClick={() => void returnToIoc()}>Xác nhận trả phiếu</Button>
             </div>
-          ) : (
-            <Button size="lg" icon={Play} disabled={loading || task.finished} onClick={start}>
-              <span className={cn('text-[16px]')}>Bắt đầu xử lý</span>
+          </div>
+        )}
+        <div className="flex w-full max-w-[560px] items-center gap-2">
+          {canReturn && (
+            <Button variant="secondary" size="lg" disabled={actionBusy} onClick={() => setReturnOpen((v) => !v)}>
+              Trả phiếu về IOC
             </Button>
           )}
+          <div className="flex-1 [&>button]:w-full">
+            {started ? (
+              <div className="animate-rise flex h-14 items-center justify-between rounded-full bg-ink pr-2 pl-6 text-white shadow-card">
+                <span className="flex items-center gap-3 text-[14px] font-semibold">
+                  <span className="relative flex size-3"><span className="absolute inset-0 animate-pulse-soft rounded-full bg-white" /><span className="relative size-3 rounded-full bg-white" /></span>
+                  Đang xử lý · Có mặt {arrived}
+                </span>
+                <Button variant="subtle" icon={Check} onClick={() => { window.location.href = `/technician/tasks/${task.id}/resolve` }}>Nghiệm thu</Button>
+              </div>
+            ) : (
+              <Button size="lg" icon={Play} loading={actionBusy} disabled={loading || task.finished || actionBusy} onClick={() => void start()}>
+                <span className={cn('text-[16px]')}>Bắt đầu xử lý</span>
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </div>

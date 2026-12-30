@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, ChevronLeft, ChevronRight, FilterX, Activity, Search } from 'lucide-react'
 import { Button, Dropdown, HeaderStat, EmptyState, ErrorState, Skeleton, cn, ic } from '../components/primitives'
 import AdminShell from './AdminShell'
@@ -52,60 +52,57 @@ function formatStatusVi(st: string | null | undefined): string {
 
 export default function AuditLogsScreen() {
   const ticketVer = useTicketVersion()
-  const forced = new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state')
   const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(forced === 'error')
-  const [q, setQ] = useState(forced === 'empty' ? 'zzz' : '')
+  const [failed, setFailed] = useState(false)
+  const [q, setQ] = useState('')
   const [action, setAction] = useState(actions[0])
   const [page, setPage] = useState(1)
   const [apiLogs, setApiLogs] = useState<Log[] | null>(null)
 
-  useEffect(() => {
-    let active = true
-    const t = setTimeout(() => {
-      if (active) setLoading(false)
-    }, 500)
-    apiListAuditLogs({ page_size: 100 })
-      .then((res) => {
-        if (!active) return
-        const now = new Date()
-        const realItems = res.items.filter((item) => !item.ticket_code.startsWith('DN-202610-'))
-        const mapped: Log[] = realItems.map((item) => {
-          const d = new Date(item.created_at)
-          const isToday =
-            d.getDate() === now.getDate() &&
-            d.getMonth() === now.getMonth() &&
-            d.getFullYear() === now.getFullYear()
-          return {
-            id: item.id,
-            at: d.toLocaleString('vi-VN', {
-              hour: '2-digit',
-              minute: '2-digit',
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric',
-            }),
-            timestamp: d.getTime(),
-            who: item.actor_name || 'Hệ thống AI / Công dân',
-            action: classifyAction(item.to_status),
-            code: item.ticket_code,
-            before: formatStatusVi(item.from_status),
-            after: formatStatusVi(item.to_status),
-            note: item.note || 'Chuyển trạng thái phiếu sự cố',
-            today: isToday,
-          }
-        })
-        setApiLogs(mapped)
-        setLoading(false)
+  const fetchLogs = useCallback(async () => {
+    try {
+      const res = await apiListAuditLogs({ page_size: 100 })
+      const now = new Date()
+      const realItems = res.items.filter((item) => !item.ticket_code.startsWith('DN-202610-'))
+      const mapped: Log[] = realItems.map((item) => {
+        const d = new Date(item.created_at)
+        const isToday =
+          d.getDate() === now.getDate() &&
+          d.getMonth() === now.getMonth() &&
+          d.getFullYear() === now.getFullYear()
+        return {
+          id: item.id,
+          at: d.toLocaleString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+          }),
+          timestamp: d.getTime(),
+          who: item.actor_name || 'Hệ thống AI / Công dân',
+          action: classifyAction(item.to_status),
+          code: item.ticket_code,
+          before: formatStatusVi(item.from_status),
+          after: formatStatusVi(item.to_status),
+          note: item.note || 'Chuyển trạng thái phiếu sự cố',
+          today: isToday,
+        }
       })
-      .catch(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-      clearTimeout(t)
+      setApiLogs(mapped)
+      setFailed(false)
+    } catch {
+      setFailed(true)
+    } finally {
+      setLoading(false)
     }
-  }, [ticketVer])
+  }, [])
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void fetchLogs()
+    })
+  }, [fetchLogs, ticketVer])
 
   // Fallback derived from real tickets in getTickets() if API endpoint requires elevated token not yet present
   const derivedTicketLogs = useMemo<Log[]>(() => {
@@ -163,9 +160,9 @@ export default function AuditLogsScreen() {
       ),
     [liveLogs, q, action],
   )
-  useEffect(() => setPage(1), [q, action])
   const pages = Math.max(1, Math.ceil(list.length / PAGE))
-  const view = list.slice((page - 1) * PAGE, page * PAGE)
+  const safePage = Math.min(page, pages)
+  const view = list.slice((safePage - 1) * PAGE, safePage * PAGE)
   const todayCount = liveLogs.filter((l) => l.today).length
 
   return (
@@ -180,13 +177,13 @@ export default function AuditLogsScreen() {
             <Search size={16} {...ic} className="text-muted" />
             <input
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => { setQ(e.target.value); setPage(1) }}
               placeholder="Tìm mã phiếu, người thực hiện, ghi chú…"
               className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted"
             />
           </label>
           <div className="w-[220px]">
-            <Dropdown pill placeholder="Hành động" value={action} options={actions} onChange={setAction} />
+            <Dropdown pill placeholder="Hành động" value={action} options={actions} onChange={(v) => { setAction(v); setPage(1) }} />
           </div>
           <span className="ml-auto text-[12px] text-muted tabular-nums">{list.length} bản ghi thật</span>
         </div>
@@ -242,7 +239,7 @@ export default function AuditLogsScreen() {
           {!loading && failed && (
             <div className="py-8 text-center">
               <ErrorState text="Không tải được nhật ký" />
-              <Button variant="subtle" onClick={() => setFailed(false)}>
+              <Button variant="subtle" onClick={() => { setLoading(true); void fetchLogs() }}>
                 Thử lại
               </Button>
             </div>
@@ -256,6 +253,7 @@ export default function AuditLogsScreen() {
                 onClick={() => {
                   setQ('')
                   setAction(actions[0])
+                  setPage(1)
                 }}
               >
                 Xóa bộ lọc
@@ -266,12 +264,12 @@ export default function AuditLogsScreen() {
         {!loading && !failed && view.length > 0 && (
           <div className="mt-4 flex items-center justify-between">
             <p className="text-[12px] text-muted tabular-nums">
-              Hiển thị {(page - 1) * PAGE + 1}–{(page - 1) * PAGE + view.length} trong {list.length}
+              Hiển thị {(safePage - 1) * PAGE + 1}–{(safePage - 1) * PAGE + view.length} trong {list.length}
             </p>
             <div className="flex items-center gap-1">
               <button
-                disabled={page === 1}
-                onClick={() => setPage(page - 1)}
+                disabled={safePage === 1}
+                onClick={() => setPage(safePage - 1)}
                 aria-label="Trang trước"
                 className="flex size-8 items-center justify-center rounded-full bg-surface disabled:opacity-40"
               >
@@ -283,15 +281,15 @@ export default function AuditLogsScreen() {
                   onClick={() => setPage(n)}
                   className={cn(
                     'size-8 rounded-full text-[12px] font-semibold',
-                    n === page ? 'bg-ink text-white' : 'text-muted hover:bg-surface',
+                    n === safePage ? 'bg-ink text-white' : 'text-muted hover:bg-surface',
                   )}
                 >
                   {n}
                 </button>
               ))}
               <button
-                disabled={page === pages}
-                onClick={() => setPage(page + 1)}
+                disabled={safePage === pages}
+                onClick={() => setPage(safePage + 1)}
                 aria-label="Trang sau"
                 className="flex size-8 items-center justify-center rounded-full bg-surface disabled:opacity-40"
               >

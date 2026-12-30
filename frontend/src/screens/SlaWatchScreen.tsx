@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, BellRing, Clock, MapPin, Repeat, Check } from 'lucide-react'
 import { HeaderStat, StatusPill, cn, ic, type Level } from '../components/primitives'
 import { SLA_HOURS, deadlineOf, getTickets, isOpen, upsertBackendIncident, useTicketVersion } from '../data/tickets'
@@ -148,16 +148,16 @@ function TicketCard({
 
 export default function SlaWatchScreen() {
   const version = useTicketVersion()
-  const [tickets, setTickets] = useState(buildSeed)
   const [departments, setDepartments] = useState<ApiDepartmentOut[]>([])
   const [busyCode, setBusyCode] = useState<string | null>(null)
-  const [tick, setTick] = useState(0)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const [nudged, setNudged] = useState<string[]>([])
   const [toast, setToast] = useState<ToastState>(null)
   const timer = useRef<number | undefined>(undefined)
 
-  useEffect(() => {
-    setTickets(buildSeed())
+  const tickets = useMemo(() => {
+    void version
+    return buildSeed()
   }, [version])
 
   useEffect(() => {
@@ -167,7 +167,7 @@ export default function SlaWatchScreen() {
   }, [])
 
   useEffect(() => {
-    const i = setInterval(() => setTick((n) => n + 1), 1000)
+    const i = setInterval(() => setNowMs(Date.now()), 1000)
     return () => clearInterval(i)
   }, [])
 
@@ -202,7 +202,6 @@ export default function SlaWatchScreen() {
         note: `Điều chuyển đơn vị từ màn hình Giám sát SLA sang ${dept.name}.`,
       })
       upsertBackendIncident(updated)
-      setTickets((l) => l.map((x) => (x.code === t.code ? { ...x, unit: dept.name } : x)))
       show('info', `Đã chuyển phiếu ${t.code} sang ${dept.name}`)
     } catch (err) {
       show('error', err instanceof Error ? err.message : 'Không thể chuyển đơn vị xử lý')
@@ -211,8 +210,7 @@ export default function SlaWatchScreen() {
     }
   }
 
-  void tick
-  const remainOf = (t: Ticket) => Math.round((t.deadline - Date.now()) / 1000)
+  const remainOf = (t: Ticket) => Math.round((t.deadline - nowMs) / 1000)
   const soon = tickets.filter((t) => {
     const r = remainOf(t)
     return r >= 0 && 1 - r / (t.hours * 3600) >= 0.85

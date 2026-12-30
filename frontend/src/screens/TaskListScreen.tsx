@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Clock, Construction, Droplets, Lightbulb, Navigation, Trash2, TreeDeciduous, Users, Wrench } from 'lucide-react'
-import { Avatar, Button, EmptyState, ErrorState, IconChip, PillTab, Skeleton, StatusPill, cn, ic } from '../components/primitives'
+import { Avatar, Button, EmptyState, IconChip, PillTab, Skeleton, StatusPill, cn, ic } from '../components/primitives'
 import { MapBentoViewport, MetricBentoCard } from '../components/data'
 import { TechnicianNav } from '../components/nav'
 import { fmtClock, getTasks, type Task } from './technicianData'
-import { toXY, useTicketVersion } from '../data/tickets'
+import { toXY, isInitialBackendSyncDone, useTicketVersion } from '../data/tickets'
 import { getStoredUser } from '../lib/backend-api'
 
 const kindIcon = { flood: Droplets, road: Construction, tree: TreeDeciduous, trash: Trash2, light: Lightbulb }
@@ -70,21 +70,19 @@ function TaskCard({ task, featured, onHover, delay }: { task: Task; featured: bo
 }
 
 export default function TaskListScreen() {
-  const forced = new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state')
   const [tab, setTab] = useState('Đang thực hiện')
-  const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(forced === 'error')
   const [hover, setHover] = useState<string | null>(null)
   const [techGps, setTechGps] = useState<{ x: number; y: number; lat: number; lng: number } | null>(null)
   const version = useTicketVersion()
+  const loading = version === 0 && !isInitialBackendSyncDone()
   const tasks = useMemo(() => {
     void version
     return getTasks()
   }, [version])
-  const userName = getStoredUser()?.full_name || 'Kỹ thuật viên'
+  const user = getStoredUser()
+  const userName = user?.full_name || 'Kỹ thuật viên'
+  const shiftStatus = user?.is_on_shift === false ? 'Ngoài ca' : 'Đang trực'
   const shiftLabel = useMemo(() => getShiftLabel(), [])
-
-  useEffect(() => { const t = setTimeout(() => setLoading(false), 700); return () => clearTimeout(t) }, [])
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return
@@ -101,10 +99,7 @@ export default function TaskListScreen() {
     )
   }, [])
 
-  const active = useMemo(
-    () => (forced === 'empty' ? [] : tasks.filter((t) => !t.finished)),
-    [forced, tasks],
-  )
+  const active = useMemo(() => tasks.filter((t) => !t.finished), [tasks])
   const history = tasks.filter((t) => t.finished)
   const list = tab === 'Lịch sử' ? history : active
   const hoverIdx = active.findIndex((t) => t.id === hover)
@@ -122,13 +117,6 @@ export default function TaskListScreen() {
 
   const body = (() => {
     if (loading) return [0, 1, 2].map((i) => <Skeleton key={i} className="h-[132px] rounded-card" />)
-    if (failed)
-      return (
-        <div className="rounded-card bg-card p-6 text-center shadow-card">
-          <ErrorState text="Không tải được nhiệm vụ" />
-          <Button variant="subtle" onClick={() => setFailed(false)}>Thử lại</Button>
-        </div>
-      )
     if (list.length === 0)
       return (
         <div className="rounded-card bg-card p-6 shadow-card"><EmptyState icon={CheckCircle2} tone="done" text="Đã làm xong hết" /></div>
@@ -168,7 +156,7 @@ export default function TaskListScreen() {
           <header className="animate-rise mb-4 flex items-end justify-between">
             <div>
               <h1 className="text-[24px] font-bold">Nhiệm vụ</h1>
-              <p className="mt-1 text-[12px] text-muted">{shiftLabel} · {userName}</p>
+              <p className="mt-1 text-[12px] text-muted">{shiftLabel} · {shiftStatus} · {userName}</p>
             </div>
             <a href="/profile" aria-label="Hồ sơ"><Avatar name={userName} size={48} online /></a>
           </header>

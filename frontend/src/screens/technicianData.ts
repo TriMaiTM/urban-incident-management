@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import type { Level } from '../components/primitives'
-import { WORK_BASE, agoText, clock, deadlineOf, getTickets, gpsDeviation, levelOf, remainingSec, statusLabel, type Gps, type Kind as TKind, type Status, type Ticket } from '../data/tickets'
+import { WORK_BASE, agoText, clock, deadlineOf, distanceM, getTickets, gpsDeviation, levelOf, remainingSec, statusLabel, type Gps, type Kind as TKind, type Status, type Ticket } from '../data/tickets'
+import { getStoredUser } from '../lib/backend-api'
 
 export type Kind = TKind
 export type Task = {
@@ -16,23 +17,35 @@ export type Task = {
 const OPEN: Status[] = ['ASSIGNED', 'IN_PROGRESS', 'REOPENED']
 const DONE: Status[] = ['RESOLVED', 'CONFIRMED', 'CLOSED']
 const toTask = (t: Ticket): Task => {
-  const km = Math.hypot(t.x - WORK_BASE.x, t.y - WORK_BASE.y) * 0.05
+  const km = distanceM(DEFAULT_TECH_ORIGIN, t.gps) / 1000
   const finished = DONE.includes(t.status)
   const doneAt = t.at.RESOLVED ?? t.at.CONFIRMED ?? t.at.CLOSED
   const hasAiPlan = Boolean((t.aiSteps && t.aiSteps.length > 0) || (t.aiMaterials && t.aiMaterials.length > 0))
   return {
     id: t.id, title: t.title, address: t.address, kind: t.kind, level: levelOf(t), remaining: remainingSec(t),
-    distance: `${km.toFixed(1).replace('.', ',')} km`, eta: finished ? '' : `${Math.max(3, Math.round(km * 4.8))} phút`, x: t.x, y: t.y,
+    distance: `${km.toFixed(1).replace('.', ',')} km`, eta: finished ? '' : `${Math.max(3, Math.round(km * 3.8))} phút`, x: t.x, y: t.y,
     done: finished && doneAt ? `${agoText(doneAt)} trước` : undefined, assigned: t.at.ASSIGNED ? clock(t.at.ASSIGNED) : '--:--',
     status: t.status, statusText: statusLabel[t.status], finished, gpsDev: gpsDeviation(t), hash: t.hash,
     startedAt: t.at.IN_PROGRESS ? clock(t.at.IN_PROGRESS) : undefined, resolvedAt: doneAt ? clock(doneAt) : undefined, gps: t.gps, gpsAfter: t.gpsAfter,
     aiSteps: t.aiSteps, aiMaterials: t.aiMaterials, aiSummary: t.aiSummary, aiHazard: t.aiHazard, hasAiPlan,
   }
 }
-/** Nhiệm vụ của kỹ thuật viên: phiếu đã giao trở đi. Gọi lại mỗi lần render để đồng hồ luôn đúng. */
+
+export function isTaskForCurrentUser(t: Ticket): boolean {
+  const user = getStoredUser()
+  if (!user || user.role !== 'TECHNICIAN') return true
+  if (t.assignedTechnicianId && t.assignedTechnicianId === user.id) return true
+  if (user.department_id && t.assignedDepartmentId && t.assignedDepartmentId === user.department_id) return true
+  // Safe fallback if a technician account has no department_id or ticket has no assignment IDs
+  if (!t.assignedTechnicianId && !t.assignedDepartmentId) return true
+  if (!user.department_id) return false
+  return false
+}
+
+/** Nhiệm vụ của kỹ thuật viên: lọc theo KTV/đơn vị đăng nhập khi có dữ liệu phân công. */
 export const getTasks = (): Task[] => {
   const rank = { urgent: 0, high: 1, normal: 2, low: 3 }
-  const all = getTickets().filter((t) => [...OPEN, ...DONE].includes(t.status))
+  const all = getTickets().filter((t) => [...OPEN, ...DONE].includes(t.status) && isTaskForCurrentUser(t))
   all.sort((a, b) => Number(DONE.includes(a.status)) - Number(DONE.includes(b.status)) || rank[a.priority] - rank[b.priority] || deadlineOf(a) - deadlineOf(b))
   return all.map(toTask)
 }
@@ -74,6 +87,14 @@ export const plan: Record<Kind, { materials: string[]; steps: string[] }> = {
   road: { materials: ['Nhựa nguội 4', 'Máy đầm 1', 'Cọc tiêu 4'], steps: ['Rào chắn làn đường', 'Cắt vá mặt đường', 'Đầm nén hoàn trả'] },
   light: { materials: ['Bóng LED 1', 'Xe thang 1', 'Cáp 10m'], steps: ['Ngắt nguồn điện', 'Thay bóng đèn', 'Kiểm tra tủ điều khiển'] },
   trash: { materials: ['Xe ép rác 1', 'Bao rác 30', 'Chổi quét 2'], steps: ['Thu gom rác tràn', 'Quét dọn vệ sinh', 'Phun khử mùi'] },
+}
+
+export const MATERIAL_CATALOG: Record<Kind, string[]> = {
+  flood: ['Máy bơm chìm 5HP', 'Bao cát chắn nước (20 bao)', 'Biển cảnh báo ngập', 'Nắp hố ga gang D600', 'Ống xả mềm D100 (10m)'],
+  tree: ['Cưa máy cầm tay', 'Xe cẩu thang nâng', 'Cọc rào chắn cảnh báo', 'Dây thừng chằng buộc', 'Xe tải vận chuyển cành'],
+  road: ['Nhựa đường nguội (25kg/bao)', 'Đá dăm cấp phối', 'Máy đầm cóc', 'Cọc tiêu phản quang', 'Bình sơn kẻ đường'],
+  light: ['Bóng đèn LED 120W', 'Driver nguồn LED', 'Xe nâng gầu cách điện', 'Dây cáp điện Cu/XLPE (10m)', 'Aptomat CB 32A'],
+  trash: ['Bao rác công nghiệp 120L', 'Xe ép rác chuyên dụng', 'Dung dịch khử mùi vi sinh', 'Chổi tre & xẻng xúc', 'Găng tay & khẩu trang bảo hộ'],
 }
 
 export const DEFAULT_TECH_ORIGIN = {
