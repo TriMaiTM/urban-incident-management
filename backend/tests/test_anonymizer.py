@@ -42,7 +42,7 @@ def test_anonymize_valid_image_without_detections(tmp_path: Path):
     input_file = _create_synthetic_image(tmp_path / "clean_street.jpg")
     output_file = tmp_path / "clean_street_out.jpg"
 
-    result = anonymize_image(input_file, output_file)
+    result = anonymize_image(input_file, output_file, force_backend="haar_cascade")
 
     assert result["faces_detected"] == 0
     assert result["plates_detected"] == 0

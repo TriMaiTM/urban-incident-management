@@ -104,9 +104,10 @@ def _get_onnx_net() -> tuple[cv2.dnn.Net | None, str | None]:
             return _onnx_net, path_str
 
         try:
-            # Read bytes in Python so Windows Unicode paths work cleanly with OpenCV DNN
-            model_bytes = model_path.read_bytes()
-            net = cv2.dnn.readNetFromONNX(model_bytes)
+            # Read into a uint8 NumPy buffer so Windows Unicode paths work cleanly
+            # without triggering OpenCV 4.13/4.14 Python `bytes` binding crashes.
+            model_buffer = np.frombuffer(model_path.read_bytes(), dtype=np.uint8)
+            net = cv2.dnn.readNetFromONNX(model_buffer)
             net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
             net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
             _onnx_net = net
