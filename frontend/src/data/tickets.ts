@@ -248,25 +248,15 @@ export function mapApiIncidentToTicket(inc: ApiIncidentOut | ApiIncidentDetailOu
   const gps: Gps = { lat: inc.latitude, lng: inc.longitude }
   const { x, y } = toXY(inc.latitude, inc.longitude)
   const resolvedMs = inc.resolved_at ? new Date(inc.resolved_at).getTime() : undefined
+  const updatedMs = inc.updated_at ? new Date(inc.updated_at).getTime() : undefined
+  const hasHistory = 'history' in inc && Array.isArray(inc.history)
 
   const at: Ticket['at'] = { SUBMITTED: submittedAt }
-  if (inc.status !== 'SUBMITTED') at.TRIAGED = submittedAt + MIN
-  if (
-    ['ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CONFIRMED', 'CLOSED', 'REOPENED'].includes(inc.status)
-  ) {
-    at.ASSIGNED = submittedAt + 5 * MIN
-  }
-  if (['IN_PROGRESS', 'RESOLVED', 'CONFIRMED', 'CLOSED', 'REOPENED'].includes(inc.status)) {
-    at.IN_PROGRESS = submittedAt + 15 * MIN
+  if (!hasHistory && inc.status === 'IN_PROGRESS' && updatedMs) {
+    at.IN_PROGRESS = updatedMs
   }
   if (resolvedMs) {
     at.RESOLVED = resolvedMs
-  }
-  if (['CONFIRMED', 'CLOSED'].includes(inc.status)) {
-    at.CONFIRMED = (resolvedMs ?? submittedAt) + 5 * MIN
-  }
-  if (inc.status === 'CLOSED') {
-    at.CLOSED = (at.CONFIRMED ?? submittedAt) + 5 * MIN
   }
 
   let ktv: string | undefined
@@ -276,11 +266,14 @@ export function mapApiIncidentToTicket(inc: ApiIncidentOut | ApiIncidentDetailOu
   let imageUrl = resolveBackendMediaUrl(inc.anonymized_image_url)
   let afterImageUrl: string | undefined
 
-  if ('history' in inc && Array.isArray(inc.history)) {
+  if (hasHistory) {
     for (const h of inc.history) {
       const hSt = h.to_status as Status
       const tMs = new Date(h.created_at).getTime()
-      if (tMs) at[hSt] = tMs
+      if (tMs) {
+        const prevMs = at[hSt]
+        at[hSt] = prevMs ? Math.max(prevMs, tMs) : tMs
+      }
       if (h.to_status === 'RESOLVED' && h.note) note = h.note
     }
   }
@@ -369,7 +362,15 @@ export function mapApiIncidentToTicket(inc: ApiIncidentOut | ApiIncidentDetailOu
 export function upsertBackendIncident(inc: ApiIncidentOut | ApiIncidentDetailOut): Ticket {
   const prev = liveTicketsById.get(inc.ticket_code)
   const mapped = mapApiIncidentToTicket(inc)
+  const hasHistory = 'history' in inc && Array.isArray(inc.history)
   if (prev) {
+    if (!hasHistory) {
+      mapped.at = { ...mapped.at, ...prev.at }
+      if (inc.resolved_at) {
+        const newResolved = new Date(inc.resolved_at).getTime()
+        if (newResolved) mapped.at.RESOLVED = newResolved
+      }
+    }
     mapped.afterImageUrl = mapped.afterImageUrl ?? prev.afterImageUrl
     mapped.imageUrl = mapped.imageUrl ?? prev.imageUrl
     mapped.ktv = mapped.ktv ?? prev.ktv
