@@ -499,7 +499,7 @@ async def test_webhook_post_location_first_then_image(
     assert res1.status_code == 200
     mock_send.assert_awaited_with(
         "psid_loc_first",
-        "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng. Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        "Đã nhận vị trí tại DANANG_CORE, Đà Nẵng. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
         quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_loc_first")
@@ -596,7 +596,7 @@ async def test_webhook_post_location_out_of_bounds_geofence(
 
     mock_send.assert_awaited_once_with(
         "psid_hanoi_user",
-        "Hiện tại hệ thống chỉ tiếp nhận sự cố trong Vùng Đô thị Trung tâm Đà Nẵng (Hải Châu, Thanh Khê, Sơn Trà, Ngũ Hành Sơn, Cẩm Lệ, Liên Chiểu, Hòa Vang). Vị trí bạn chia sẻ nằm ngoài phạm vi hỗ trợ.",
+        DANANG_OUT_OF_BOUNDS_MESSAGE,
         quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
     )
     assert messenger_session_manager.get_session("psid_hanoi_user") is None
@@ -700,7 +700,7 @@ async def test_webhook_post_text_raw_coordinates_danang(
     assert res1.status_code == 200
     mock_send.assert_awaited_with(
         "psid_raw_coords",
-        "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: 16.0611, kinh độ: 108.2208). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        "Đã nhận vị trí tại DANANG_CORE, Đà Nẵng. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
         quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_raw_coords")
@@ -800,7 +800,7 @@ async def test_webhook_post_text_apple_maps_link(
     assert res1.status_code == 200
     mock_send.assert_awaited_with(
         "psid_apple_link",
-        "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: 16.0611, kinh độ: 108.2208). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        "Đã nhận vị trí tại DANANG_CORE, Đà Nẵng. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
         quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_apple_link")
@@ -895,7 +895,7 @@ async def test_webhook_post_text_google_maps_link(
     assert res1.status_code == 200
     mock_send.assert_awaited_with(
         "psid_google_link",
-        "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: 16.0611, kinh độ: 108.2208). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        "Đã nhận vị trí tại DANANG_CORE, Đà Nẵng. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
         quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_google_link")
@@ -1041,7 +1041,7 @@ async def test_webhook_post_attachment_url_contains_coordinates(
     assert res1.status_code == 200
     mock_send.assert_awaited_with(
         "psid_att_url",
-        "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: 16.0611, kinh độ: 108.2208). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        "Đã nhận vị trí tại DANANG_CORE, Đà Nẵng. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
         quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_att_url")
@@ -1123,7 +1123,7 @@ async def test_webhook_post_text_after_location_missing_image(
     assert response.status_code == 200
     mock_send.assert_awaited_once_with(
         "psid_loc_no_img",
-        "Hệ thống đã nhận được vị trí. Vui lòng gửi thêm 01 bức ảnh hiện trường sự cố để hoàn tất phản ánh.",
+        "Bên mình đã ghi nhận vị trí rồi ạ. Bạn gửi thêm 1 ảnh hiện trường để hoàn tất nhé.",
         quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     assert len(mock_db_session.added) == 0
@@ -1237,7 +1237,7 @@ async def test_webhook_postback_get_started_and_cancel(
     res_cancel = await client.post("/api/v1/webhooks/facebook", json=payload_cancel)
     assert res_cancel.status_code == 200
     assert messenger_session_manager.get_session("psid_pb") is None
-    assert "Đã hủy phiên" in mock_send.await_args.args[1]
+    assert "đã hủy phiên" in mock_send.await_args.args[1].lower()
 
 
 @pytest.mark.asyncio

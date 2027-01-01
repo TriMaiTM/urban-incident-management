@@ -45,24 +45,21 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
 
 DANANG_OUT_OF_BOUNDS_MESSAGE = (
-    "Hiện tại hệ thống chỉ tiếp nhận sự cố trong Vùng Đô thị Trung tâm Đà Nẵng "
-    "(Hải Châu, Thanh Khê, Sơn Trà, Ngũ Hành Sơn, Cẩm Lệ, Liên Chiểu, Hòa Vang). "
-    "Vị trí bạn chia sẻ nằm ngoài phạm vi hỗ trợ."
+    "Tiếc quá, vị trí này nằm ngoài khu vực hỗ trợ của Đà Nẵng rồi ạ. "
+    "Hiện bên mình chỉ tiếp nhận sự cố trong địa bàn TP. Đà Nẵng thôi nhé."
 )
 
 LOCATION_GUIDANCE_MESSAGE = (
-    "Chào bạn! Vui lòng gửi 01 bức ảnh hiện trường và chia sẻ vị trí sự cố.\n\n"
-    "💡 Mẹo gửi vị trí tiện lợi:\n"
-    "1. Mở Apple Maps (Bản đồ) hoặc Google Maps -> Chọn vị trí -> Bấm Chia sẻ sang Messenger;\n"
-    "2. Hoặc gõ/dán trực tiếp tọa độ (ví dụ: 16.0611, 108.2208) vào đây."
+    "Bạn gửi giúp mình 1 ảnh hiện trường và vị trí sự cố nhé.\n\n"
+    "Cách gửi vị trí nhanh:\n"
+    "1. Mở Google Maps hoặc Apple Maps → chọn điểm sự cố → bấm Chia sẻ sang Messenger;\n"
+    "2. Hoặc dán thẳng tọa độ vào đây (ví dụ: 16.0611, 108.2208)."
 )
 
 WELCOME_MESSAGE = (
-    "Chào bạn! Đây là Tổng đài Tiếp nhận Sự cố Đô thị Đà Nẵng.\n"
-    "Để báo cáo sự cố, bạn chỉ cần gửi:\n"
-    "1. 01 ảnh chụp hiện trường\n"
-    "2. Vị trí GPS (chia sẻ từ Maps hoặc dán tọa độ)\n"
-    "Ảnh sẽ tự động ẩn danh khuôn mặt/biển số theo Nghị định 13."
+    "Chào bạn, Tổng đài sự cố đô thị Đà Nẵng nghe ạ! "
+    "Bạn gửi giúp mình 1 ảnh hiện trường kèm vị trí (chia sẻ từ Maps hoặc dán tọa độ) "
+    "để bên mình kiểm tra và chuyển đơn vị xử lý nhé."
 )
 
 STATUS_LABELS_VI: dict[str, str] = {
@@ -133,7 +130,7 @@ async def _send_ticket_status(db: AsyncSession, psid: str, ticket_code: str) -> 
     if incident is None:
         await send_facebook_message(
             psid,
-            f"Không tìm thấy phiếu phản ánh với mã {clean_code}. Bạn kiểm tra lại mã giúp mình nhé.",
+            f"Bên mình chưa tìm thấy phiếu {clean_code} ạ. Bạn kiểm tra lại mã giúp mình nhé.",
             quick_replies=[
                 ("Báo sự cố mới", "REPORT_NEW"),
                 ("Tra cứu mã khác", "TRACK_TICKET"),
@@ -201,7 +198,7 @@ async def _handle_action_payload(db: AsyncSession, psid: str, payload: str) -> N
     if action == "TRACK_TICKET":
         await send_facebook_message(
             psid,
-            "Bạn hãy nhập mã phiếu (ví dụ: DN-202701-XXXX) để kiểm tra tiến độ xử lý nhé.",
+            "Bạn gửi giúp mình mã phiếu (ví dụ: DN-202701-XXXX) để bên mình kiểm tra tình trạng xử lý nhé.",
             quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
         )
         return
@@ -210,7 +207,7 @@ async def _handle_action_payload(db: AsyncSession, psid: str, payload: str) -> N
         messenger_session_manager.clear_session(psid)
         await send_facebook_message(
             psid,
-            "Đã hủy phiên báo cáo đang dở. Khi cần phản ánh sự cố mới, bạn chọn bên dưới nhé.",
+            "Mình đã hủy phiên đang gửi rồi ạ. Lúc nào cần báo sự cố mới, bạn cứ nhắn hoặc bấm bên dưới nhé.",
             quick_replies=[
                 ("Báo sự cố mới", "REPORT_NEW"),
                 ("Tra cứu mã phiếu", "TRACK_TICKET"),
@@ -315,9 +312,13 @@ async def handle_facebook_webhook(
                         and any(a.type == "image" for a in item.message.attachments)
                     )
                     if not session.image_url and not has_image_att:
+                        district_name = await _resolve_danang_district(db, coords[0], coords[1])
+                        addr = await reverse_geocode_danang(
+                            coords[0], coords[1], fallback_district=district_name
+                        )
                         await send_facebook_message(
                             psid,
-                            f"Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: {coords[0]:.4f}, kinh độ: {coords[1]:.4f}). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+                            f"Đã nhận vị trí tại {addr}. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
                             quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                         )
                 else:
@@ -334,7 +335,7 @@ async def handle_facebook_webhook(
                         else:
                             await send_facebook_message(
                                 psid,
-                                "Hệ thống đã nhận được vị trí. Vui lòng gửi thêm 01 bức ảnh hiện trường sự cố để hoàn tất phản ánh.",
+                                "Bên mình đã ghi nhận vị trí rồi ạ. Bạn gửi thêm 1 ảnh hiện trường để hoàn tất nhé.",
                                 quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                             )
 
@@ -359,9 +360,13 @@ async def handle_facebook_webhook(
 
                         session = messenger_session_manager.update_location(psid, lat, long)
                         if not session.image_url:
+                            district_name = await _resolve_danang_district(db, lat, long)
+                            addr = await reverse_geocode_danang(
+                                lat, long, fallback_district=district_name
+                            )
                             await send_facebook_message(
                                 psid,
-                                "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng. Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+                                f"Đã nhận vị trí tại {addr}. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
                                 quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                             )
                     elif att.type == "image" and att.payload and att.payload.url:
@@ -396,9 +401,15 @@ async def handle_facebook_webhook(
                                 psid, att_coords[0], att_coords[1]
                             )
                             if not session.image_url:
+                                district_name = await _resolve_danang_district(
+                                    db, att_coords[0], att_coords[1]
+                                )
+                                addr = await reverse_geocode_danang(
+                                    att_coords[0], att_coords[1], fallback_district=district_name
+                                )
                                 await send_facebook_message(
                                     psid,
-                                    f"Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: {att_coords[0]:.4f}, kinh độ: {att_coords[1]:.4f}). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+                                    f"Đã nhận vị trí tại {addr}. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
                                     quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                                 )
 
@@ -491,10 +502,10 @@ async def handle_facebook_webhook(
                     await send_facebook_message(
                         psid,
                         (
-                            f"Đã tiếp nhận phản ánh thành công!\n"
+                            f"Cảm ơn bạn đã báo tin! Bên mình đã tiếp nhận và chuyển đơn vị phụ trách kiểm tra.\n"
                             f"Mã tra cứu: {service_request_id}\n"
-                            f"Khu vực: {address_text}\n"
-                            f"Ảnh đã tự động ẩn danh theo Nghị định 13 và đang chờ AI phân loại."
+                            f"Địa điểm: {address_text}\n"
+                            f"Thông tin cá nhân trong ảnh đã được làm mờ để bảo vệ quyền riêng tư."
                         ),
                         buttons=[
                             {
@@ -519,7 +530,7 @@ async def handle_facebook_webhook(
                     await db.rollback()
                     await send_facebook_message(
                         psid,
-                        "Rất tiếc, đã có lỗi xảy ra trong quá trình xử lý ảnh hiện trường. Vui lòng gửi lại bức ảnh để hệ thống thử lại.",
+                        "Ôi, bên mình chưa tải được ảnh vừa gửi. Bạn thử gửi lại giúp mình 1 tấm khác nhé.",
                         quick_replies=[
                             ("Báo sự cố mới", "REPORT_NEW"),
                             ("Hủy phiên", "CANCEL_SESSION"),

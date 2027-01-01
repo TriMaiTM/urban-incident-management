@@ -329,8 +329,8 @@ async def configure_messenger_profile(
             {
                 "locale": "default",
                 "text": (
-                    "Chào mừng bạn đến với Tổng đài Sự cố Đô thị Đà Nẵng. "
-                    "Gửi ảnh hiện trường & vị trí để báo cáo nhanh trong 30 giây!"
+                    "Chào bạn! Tổng đài sự cố đô thị Đà Nẵng sẵn sàng hỗ trợ. "
+                    "Gửi ảnh hiện trường và vị trí để bên mình tiếp nhận xử lý nhanh nhé."
                 ),
             }
         ],
