@@ -435,6 +435,9 @@ export interface FieldUnitMarkerItem {
   selected?: boolean
   highlighted?: boolean
   dimmed?: boolean
+  categoryLabel?: string
+  crewLabel?: string
+  activeIncidents?: number
 }
 
 export interface GoongBentoMapProps {
@@ -1299,6 +1302,11 @@ export default function GoongBentoMap({
         moving: '#f97316',
         working: '#e5251b',
       }
+      const statusText: Record<FieldUnitMarkerItem['status'], string> = {
+        idle: 'Rảnh',
+        moving: 'Di chuyển',
+        working: 'Thi công',
+      }
       for (const u of fieldUnits) {
         const wrap = document.createElement('button')
         wrap.type = 'button'
@@ -1324,10 +1332,51 @@ export default function GoongBentoMap({
 
         const tip = document.createElement('span')
         tip.className = [
-          'pointer-events-none absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 rounded-full bg-ink px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-card transition-opacity',
+          'pointer-events-none absolute bottom-full left-1/2 mb-2.5 -translate-x-1/2 rounded-2xl bg-white/95 px-3 py-2 text-left text-ink shadow-lg ring-1 ring-black/10 backdrop-blur-md transition-opacity whitespace-nowrap',
           u.selected || u.highlighted ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
         ].join(' ')
-        tip.textContent = u.name
+
+        const topRow = document.createElement('span')
+        topRow.className = 'flex items-center gap-1.5'
+        const nameSpan = document.createElement('span')
+        nameSpan.className = 'text-[12px] font-semibold text-ink'
+        nameSpan.textContent = u.name
+        topRow.appendChild(nameSpan)
+        if (u.categoryLabel) {
+          const catBadge = document.createElement('span')
+          catBadge.className = 'rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-muted'
+          catBadge.textContent = u.categoryLabel
+          topRow.appendChild(catBadge)
+        }
+        tip.appendChild(topRow)
+
+        const bottomRow = document.createElement('span')
+        bottomRow.className = 'mt-1 flex items-center gap-2 text-[11px] font-medium text-muted'
+        const statusWrap = document.createElement('span')
+        statusWrap.className = 'flex items-center gap-1 font-semibold text-ink'
+        const miniDot = document.createElement('span')
+        miniDot.style.backgroundColor = statusDotColor[u.status]
+        miniDot.className = 'inline-block size-2 rounded-full'
+        statusWrap.appendChild(miniDot)
+        statusWrap.appendChild(document.createTextNode(statusText[u.status]))
+        bottomRow.appendChild(statusWrap)
+
+        if (u.crewLabel) {
+          const crewSpan = document.createElement('span')
+          crewSpan.textContent = `· ${u.crewLabel}`
+          bottomRow.appendChild(crewSpan)
+        }
+        if (typeof u.activeIncidents === 'number') {
+          const incSpan = document.createElement('span')
+          incSpan.textContent = `· ${u.activeIncidents} phiếu`
+          bottomRow.appendChild(incSpan)
+        }
+        tip.appendChild(bottomRow)
+
+        const arrow = document.createElement('span')
+        arrow.className =
+          'absolute top-full left-1/2 -mt-1 size-2 -translate-x-1/2 rotate-45 bg-white/95 ring-r ring-b ring-black/10'
+        tip.appendChild(arrow)
 
         wrap.appendChild(badge)
         wrap.appendChild(tip)

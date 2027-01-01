@@ -614,9 +614,16 @@ export default function ReportScreen() {
             ? 'LOW'
             : 'NORMAL'
     const distName = liveDistrict || addr?.split(',').pop()?.trim() || 'Hải Châu'
+    const truncateWords = (text: string, maxLen: number): string => {
+      if (text.length <= maxLen) return text
+      const slice = text.slice(0, maxLen)
+      const lastSpace = slice.lastIndexOf(' ')
+      const clean = lastSpace > maxLen * 0.6 ? slice.slice(0, lastSpace) : slice
+      return `${clean.trimEnd()}…`
+    }
     try {
       const created = await apiCreateIncident({
-        title: note.trim() ? `${type}: ${note.trim().slice(0, 48)}` : `${type} tại ${addr ?? 'Đà Nẵng'}`,
+        title: note.trim() ? `${type}: ${truncateWords(note.trim(), 90)}` : `${type} tại ${addr ?? 'Đà Nẵng'}`,
         description: note.trim() || `${type} tại ${addr ?? 'Đà Nẵng'}`,
         latitude: lat,
         longitude: lon,

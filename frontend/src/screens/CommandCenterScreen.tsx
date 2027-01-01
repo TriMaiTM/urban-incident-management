@@ -6,8 +6,11 @@ import {
   CheckCircle2,
   Clock,
   Construction,
+  Copy,
   Droplets,
+  FileText,
   Lightbulb,
+  Phone,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -53,6 +56,7 @@ import {
 } from '../data/tickets'
 import {
   apiAssignIncident,
+  apiGetIncidentDetail,
   apiGetIncidentTrust,
   apiListCategories,
   apiListDepartments,
@@ -63,6 +67,7 @@ import {
   getStoredUser,
   type ApiCategoryOut,
   type ApiDepartmentOut,
+  type ApiIncidentDetailOut,
   type ApiIncidentTrustOut,
   type ApiUserOut,
 } from '../lib/backend-api'
@@ -181,6 +186,7 @@ export default function CommandCenterScreen() {
     Record<string, { kind?: Kind; level?: Level; deptId?: string; techId?: string }>
   >({})
   const [fixed, setFixed] = useState<string[]>([])
+  const [detailState, setDetailState] = useState<{ id: string; detail: ApiIncidentDetailOut } | null>(null)
   const [trust, setTrust] = useState<ApiIncidentTrustOut | null>(null)
   const [trustLoading, setTrustLoading] = useState(false)
   const [toast, setToast] = useState<null | { kind: 'success' | 'error' | 'info'; text: string }>(null)
@@ -262,10 +268,19 @@ export default function CommandCenterScreen() {
       .finally(() => {
         if (activeReq) setTrustLoading(false)
       })
+    apiGetIncidentDetail(curId)
+      .then((res) => {
+        if (activeReq) setDetailState({ id: curId, detail: res })
+      })
+      .catch(() => {
+        if (activeReq) setDetailState((prev) => (prev?.id === curId ? null : prev))
+      })
     return () => {
       activeReq = false
     }
   }, [curId])
+
+  const activeDetail = cur && detailState?.id === cur.id ? detailState.detail : null
 
   const selectedDept = (() => {
     if (!cur) return undefined
@@ -676,6 +691,55 @@ export default function CommandCenterScreen() {
                         )}
                       </div>
                     )}
+                  </section>
+
+                  <section className="rounded-card bg-card p-4 shadow-card">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-[14px] font-semibold">
+                        <FileText size={16} {...ic} className="text-ink" />
+                        Thông tin phản ánh
+                      </span>
+                      <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-muted tabular-nums">
+                        {cur.id}
+                      </span>
+                    </div>
+                    <p className="mt-2.5 text-[13px] leading-relaxed text-ink">
+                      {activeDetail?.description || cur.title}
+                    </p>
+                    <div className="mt-3 flex items-center justify-between gap-2 rounded-tile bg-surface px-3 py-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Phone size={14} {...ic} className="shrink-0 text-muted" />
+                        {activeDetail?.citizen_contact ? (
+                          <a
+                            href={`tel:${activeDetail.citizen_contact}`}
+                            className="truncate text-[13px] font-semibold text-ink tabular-nums hover:underline"
+                          >
+                            {activeDetail.citizen_contact}
+                          </a>
+                        ) : (
+                          <span className="text-[12px] text-muted">
+                            {activeDetail ? 'Không đính kèm số điện thoại' : 'Đang tải thông tin liên hệ…'}
+                          </span>
+                        )}
+                      </div>
+                      {activeDetail?.citizen_contact && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!activeDetail.citizen_contact) return
+                            void navigator.clipboard
+                              ?.writeText(activeDetail.citizen_contact)
+                              .then(() => show('info', 'Đã sao chép số điện thoại'))
+                              .catch(() => show('error', 'Không thể sao chép số điện thoại'))
+                          }}
+                          aria-label="Sao chép số điện thoại"
+                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-card px-2.5 text-[11px] font-semibold text-ink shadow-card transition hover:bg-ink hover:text-white"
+                        >
+                          <Copy size={12} {...ic} />
+                          Chép
+                        </button>
+                      )}
+                    </div>
                   </section>
 
                   <section className="rounded-card bg-card p-4 shadow-card">

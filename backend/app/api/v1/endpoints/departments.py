@@ -18,18 +18,18 @@ from app.schemas.incident import DepartmentCreateIn, DepartmentOut, DepartmentUp
 router = APIRouter(prefix="/departments", tags=["Departments & Agencies"])
 
 _DEPARTMENT_STATIONS: dict[str, tuple[float, float, str]] = {
-    "SGTVT_DN": (108.2180, 16.0748, "Trạm Sở GTVT · Hải Châu"),
-    "CTN_DN": (108.1965, 16.0655, "Trạm Thoát nước · Thanh Khê"),
-    "CCX_DN": (108.2145, 16.0565, "Trạm Cây xanh · Hải Châu"),
-    "CMT_DN": (108.2420, 16.0580, "Trạm Môi trường · Sơn Trà"),
-    "CCS_DN": (108.2340, 16.0710, "Trạm Chiếu sáng · Sơn Trà"),
-    "UBND_HC": (108.2215, 16.0695, "Trụ sở UBND Hải Châu"),
-    "UBND_TK": (108.1890, 16.0660, "Trụ sở UBND Thanh Khê"),
-    "UBND_ST": (108.2410, 16.0850, "Trụ sở UBND Sơn Trà"),
-    "UBND_CL": (108.2035, 16.0175, "Trụ sở UBND Cẩm Lệ"),
-    "UBND_NHS": (108.2500, 16.0085, "Trụ sở UBND Ngũ Hành Sơn"),
-    "UBND_LC": (108.1510, 16.0735, "Trụ sở UBND Liên Chiểu"),
-    "UBND_HV": (108.1480, 15.9960, "Trụ sở UBND Hòa Vang"),
+    "SGTVT_DN": (108.2241, 16.0777, "24 Trần Phú, Hải Châu (TTHC TP)"),
+    "CTN_DN": (108.2108, 16.0301, "18 Hồ Nguyên Trừng, Hải Châu"),
+    "CCX_DN": (108.2417, 16.0472, "141 Ngũ Hành Sơn, Ngũ Hành Sơn"),
+    "CMT_DN": (108.2219, 16.0372, "471 Núi Thành, Hải Châu"),
+    "CCS_DN": (108.2190, 16.0636, "19 Lê Hồng Phong, Hải Châu"),
+    "UBND_HC": (108.2232, 16.0620, "270 Trần Phú, Hải Châu"),
+    "UBND_TK": (108.1827, 16.0666, "503 Trần Cao Vân, Thanh Khê"),
+    "UBND_ST": (108.2374, 16.0764, "02 Đông Giang, Sơn Trà"),
+    "UBND_CL": (108.2044, 16.0157, "40 Ông Ích Đường, Cẩm Lệ"),
+    "UBND_NHS": (108.2596, 15.9986, "486 Lê Văn Hiến, Ngũ Hành Sơn"),
+    "UBND_LC": (108.1618, 16.0672, "168 Nguyễn Sinh Sắc, Liên Chiểu"),
+    "UBND_HV": (108.1518, 16.0008, "TTHC Hòa Vang, QL14B, Hòa Phong"),
 }
 
 

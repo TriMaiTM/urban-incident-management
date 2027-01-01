@@ -364,6 +364,12 @@ export default function FieldUnitsScreen() {
       selected: isSelected,
       highlighted: isHighlighted,
       dimmed: !!focusedUnit && focusedUnit.id !== u.id,
+      categoryLabel: isDistrictGov(u) ? 'UBND' : 'Chuyên ngành',
+      crewLabel:
+        u.on_shift_count !== undefined
+          ? `${u.on_shift_count}/${u.crew_count} đang trực`
+          : `${u.crew_count} KTV`,
+      activeIncidents: u.active_incidents,
     }
   })
 
