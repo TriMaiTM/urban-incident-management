@@ -604,6 +604,7 @@ async def test_assign_incident_to_technician_success(client: httpx.AsyncClient, 
         email="tech@danang.gov.vn",
         full_name="Trần Văn Kỹ Thuật",
     )
+    technician.is_on_shift = True
     mock_session.seed(technician)
 
     department = Department(
@@ -1480,6 +1481,7 @@ async def test_workflow_mutations_accept_ticket_code(client: httpx.AsyncClient, 
     """Ensure triage, assign, status, and feedback endpoints accept ticket_code in URL path."""
     dispatcher = _make_mock_user(role="DISPATCHER")
     technician = _make_mock_user(role="TECHNICIAN", email="tech_code@danang.gov.vn")
+    technician.is_on_shift = True
     citizen = _make_mock_user(role="CITIZEN", email="cit_code@danang.gov.vn")
 
     category = Category(
@@ -1822,6 +1824,7 @@ async def test_state_machine_transition_matrix(
     dispatcher = _make_mock_user(role="DISPATCHER", email="disp_mat@danang.gov.vn")
     admin = _make_mock_user(role="ADMIN", email="admin_mat@danang.gov.vn")
     assigned_tech = _make_mock_user(role="TECHNICIAN", email="tech1_mat@danang.gov.vn")
+    assigned_tech.is_on_shift = True
     other_tech = _make_mock_user(role="TECHNICIAN", email="tech2_mat@danang.gov.vn")
     owner_citizen = _make_mock_user(role="CITIZEN", email="cit1_mat@danang.gov.vn")
     other_citizen = _make_mock_user(role="CITIZEN", email="cit2_mat@danang.gov.vn")
@@ -2322,6 +2325,7 @@ async def test_step7_is_priority_suggested_becomes_false_on_triage_or_assign(
     """Verify is_priority_suggested is True initially and becomes False when either /triage or /assign is called."""
     dispatcher = _make_mock_user(role="DISPATCHER", email="disp_s7@danang.gov.vn")
     technician = _make_mock_user(role="TECHNICIAN", email="tech_s7@danang.gov.vn")
+    technician.is_on_shift = True
     cat = Category(id=uuid4(), code="FLOODING", name="Ngập úng", default_sla_hours=12)
     dept = Department(id=uuid4(), code="CTN_DN", name="Cty Thoát nước", level="UTILITY_COMPANY")
 
@@ -2378,6 +2382,51 @@ async def test_step7_is_priority_suggested_becomes_false_on_triage_or_assign(
     )
     assert r_assign.status_code == 200
     assert r_assign.json()["is_priority_suggested"] is False
+
+
+@pytest.mark.asyncio
+async def test_assign_rejects_off_shift_technician_but_allows_department_queue(
+    client: httpx.AsyncClient, mock_session: MockWorkflowSession
+):
+    """Direct assignment to an off-shift technician fails with 400; department queue assignment succeeds with 200."""
+    dispatcher = _make_mock_user(role="DISPATCHER", email="disp_shift@danang.gov.vn")
+    off_shift_tech = _make_mock_user(
+        role="TECHNICIAN",
+        email="tech_off@danang.gov.vn",
+        full_name="Kỹ Thuật Viên Nghỉ Ca",
+    )
+    off_shift_tech.is_on_shift = False
+    dept = Department(id=uuid4(), code="CTN_DN", name="Cty Thoát nước", level="UTILITY_COMPANY")
+    off_shift_tech.department_id = dept.id
+
+    incident = _make_mock_incident(ticket_code="DN-202701-SHF1", status="TRIAGED")
+    mock_session.seed(dispatcher, off_shift_tech, dept, incident)
+    app.dependency_overrides[get_current_user] = lambda: dispatcher
+
+    # Direct assignment to off-shift technician -> 400
+    r_direct = await client.patch(
+        f"/api/v1/incidents/{incident.ticket_code}/assign",
+        json={
+            "assigned_department_id": str(dept.id),
+            "assigned_technician_id": str(off_shift_tech.id),
+        },
+    )
+    assert r_direct.status_code == 400
+    assert "đang nghỉ ca" in r_direct.json()["detail"]
+    assert incident.assigned_technician_id is None
+
+    # Department queue assignment (assigned_technician_id=None) -> 200
+    r_dept = await client.patch(
+        f"/api/v1/incidents/{incident.ticket_code}/assign",
+        json={
+            "assigned_department_id": str(dept.id),
+            "note": "Giao về hàng đợi đơn vị khi chưa có KTV nhận ca",
+        },
+    )
+    assert r_dept.status_code == 200
+    assert r_dept.json()["status"] == "ASSIGNED"
+    assert r_dept.json()["assigned_department_id"] == str(dept.id)
+    assert r_dept.json()["assigned_technician_id"] is None
 
 
 

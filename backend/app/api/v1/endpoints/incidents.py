@@ -1277,6 +1277,11 @@ async def assign_incident(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Chỉ có thể giao việc trực tiếp cho tài khoản có vai trò 'TECHNICIAN' (hiện tại: '{assigned_tech.role}').",
             )
+        if not bool(getattr(assigned_tech, "is_on_shift", False)):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Kỹ thuật viên này đang nghỉ ca. Vui lòng chọn kỹ thuật viên đang trực hoặc giao về hàng đợi đơn vị.",
+            )
         incident.assigned_technician_id = payload.assigned_technician_id
         incident.assigned_technician = assigned_tech
 

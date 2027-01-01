@@ -251,7 +251,7 @@ export default function TechnicianProfileScreen() {
           </div>
           <div>
             <h2 className="text-[32px] leading-tight font-bold md:text-[40px]">{on ? 'Sẵn sàng nhận nhiệm vụ' : 'Nghỉ ca'}</h2>
-            <p className="mt-2 text-[14px] opacity-70">{on ? 'IOC có thể giao phiếu mới cho bạn ngay.' : 'Bạn sẽ không nhận phiếu mới cho đến khi bật lại.'}</p>
+            <p className="mt-2 text-[14px] opacity-70">{on ? 'IOC có thể giao phiếu mới cho bạn ngay.' : 'IOC không thể giao đích danh phiếu mới cho bạn khi đang nghỉ ca (phiếu chung của đơn vị vẫn hiển thị khi bạn vào ca).'}</p>
             <p className="mt-4 text-[24px] font-bold tabular-nums">{on ? `${pad(h)}:${pad(m)}:${pad(s)}` : '--:--:--'}<span className="ml-2 text-[12px] font-medium opacity-60">thời gian trực</span></p>
           </div>
           <span className={cn('flex h-16 w-32 items-center rounded-full p-2 transition-colors duration-500 md:h-20 md:w-40', on ? 'bg-white/15' : 'bg-white/50')}>

@@ -307,7 +307,7 @@ export default function CommandCenterScreen() {
     if (!cur) return ''
     const edited = edits[cur.id]?.techId
     if (edited !== undefined) return edited
-    return deptTechs[0]?.id ?? ''
+    return deptTechs.find((u) => u.is_on_shift)?.id ?? ''
   })()
 
   const dup = cur ? active.find((t) => t.id !== cur.id && meters(cur, t) <= 50) : undefined
@@ -681,10 +681,10 @@ export default function CommandCenterScreen() {
                               onChange={(e) => edit({ techId: e.target.value })}
                               className="h-10 w-full rounded-full bg-white px-4 text-[13px] font-semibold text-ink outline-none"
                             >
-                              <option value="">Tự động phân công trong đơn vị</option>
+                              <option value="">Giao về hàng đợi đơn vị (không chỉ định KTV)</option>
                               {deptTechs.map((tech) => (
-                                <option key={tech.id} value={tech.id}>
-                                  {tech.full_name} {tech.is_on_shift ? '(Đang trực)' : '(Nghỉ ca)'}
+                                <option key={tech.id} value={tech.id} disabled={!tech.is_on_shift}>
+                                  {tech.full_name} {tech.is_on_shift ? '(Đang trực)' : '(Nghỉ ca — không thể chỉ định)'}
                                 </option>
                               ))}
                             </select>

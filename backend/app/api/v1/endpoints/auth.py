@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 import os
 from uuid import uuid4
 import httpx
@@ -23,6 +24,7 @@ from app.schemas.auth import (
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication & Profile"])
+logger = logging.getLogger(__name__)
 
 
 @router.post(
@@ -333,5 +335,12 @@ async def update_my_shift(
     db.add(current_user)
     await db.commit()
     await db.refresh(current_user)
+    logger.info(
+        "Shift updated: user_id=%s email=%s is_on_shift=%s shift_started_at=%s",
+        current_user.id,
+        current_user.email,
+        current_user.is_on_shift,
+        current_user.shift_started_at.isoformat() if current_user.shift_started_at else None,
+    )
     return UserOut.model_validate(current_user)
 
