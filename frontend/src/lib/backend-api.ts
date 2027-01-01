@@ -955,6 +955,7 @@ export interface ApiFieldUnitOut {
   department_id: string
   code: string
   name: string
+  level?: string
   status: 'idle' | 'moving' | 'working'
   lng: number
   lat: number

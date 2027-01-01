@@ -1304,6 +1304,7 @@ export default function GoongBentoMap({
         wrap.type = 'button'
         wrap.setAttribute('aria-label', u.name)
         wrap.style.opacity = u.dimmed ? '0.45' : '1'
+        wrap.style.zIndex = u.highlighted ? '30' : u.selected ? '20' : '10'
         wrap.className = 'group relative flex items-center justify-center cursor-pointer transition-transform hover:scale-110'
         const badge = document.createElement('span')
         badge.style.backgroundColor = statusColor[u.status]
@@ -1314,7 +1315,10 @@ export default function GoongBentoMap({
         badge.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>`
 
         const tip = document.createElement('span')
-        tip.className = 'pointer-events-none absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 rounded-full bg-ink px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-card'
+        tip.className = [
+          'pointer-events-none absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 rounded-full bg-ink px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-card transition-opacity',
+          u.selected || u.highlighted ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+        ].join(' ')
         tip.textContent = u.name
 
         wrap.appendChild(badge)

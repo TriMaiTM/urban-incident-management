@@ -195,6 +195,48 @@ async def seed_all_data():
                 "dept": "UBND_HC"
             },
             {
+                "email": "tech.thanhkhe@danang.gov.vn",
+                "phone": "0905000016",
+                "full_name": "Đội Quy tắc Đô thị (UBND_TK)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_TK"
+            },
+            {
+                "email": "tech.sontra@danang.gov.vn",
+                "phone": "0905000017",
+                "full_name": "Đội Quy tắc Đô thị (UBND_ST)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_ST"
+            },
+            {
+                "email": "tech.camle@danang.gov.vn",
+                "phone": "0905000018",
+                "full_name": "Đội Quy tắc Đô thị (UBND_CL)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_CL"
+            },
+            {
+                "email": "tech.nguhanhson@danang.gov.vn",
+                "phone": "0905000019",
+                "full_name": "Đội Quy tắc Đô thị (UBND_NHS)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_NHS"
+            },
+            {
+                "email": "tech.lienchieu@danang.gov.vn",
+                "phone": "0905000020",
+                "full_name": "Đội Quy tắc Đô thị (UBND_LC)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_LC"
+            },
+            {
+                "email": "tech.hoavang@danang.gov.vn",
+                "phone": "0905000021",
+                "full_name": "Đội Quy tắc Đô thị (UBND_HV)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_HV"
+            },
+            {
                 "email": "citizen@danang.gov.vn",
                 "phone": "0905000004",
                 "full_name": "Nguyễn Văn Công Dân Đà Nẵng",

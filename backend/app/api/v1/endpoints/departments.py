@@ -38,6 +38,7 @@ class FieldUnitOut(BaseModel):
     department_id: UUID
     code: str
     name: str
+    level: str
     status: Literal["idle", "moving", "working"]
     lng: float
     lat: float
@@ -117,6 +118,7 @@ async def get_field_units(
                 department_id=dept.id,
                 code=dept.code,
                 name=dept.name,
+                level=dept.level,
                 status=unit_status,
                 lng=lng,
                 lat=lat,
