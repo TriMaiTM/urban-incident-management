@@ -79,6 +79,7 @@ def clean_messenger_state(
     monkeypatch: pytest.MonkeyPatch,
 ):
     messenger_session_manager._sessions.clear()
+    messenger_session_manager.clear_rate_limits()
     app.dependency_overrides[get_db] = lambda: mock_db_session
 
     private_dir = tmp_path / "uploads" / "private"
@@ -95,6 +96,7 @@ def clean_messenger_state(
 
     app.dependency_overrides.clear()
     messenger_session_manager._sessions.clear()
+    messenger_session_manager.clear_rate_limits()
 
 
 @pytest.mark.asyncio
@@ -1331,4 +1333,183 @@ async def test_send_facebook_message_supports_buttons_and_quick_replies() -> Non
         "title": "Báo sự cố mới",
         "payload": "REPORT_NEW",
     }
+
+
+@pytest.mark.asyncio
+async def test_webhook_address_geocoding_confirm_and_create(
+    client: httpx.AsyncClient,
+    mock_db_session: MockAsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify free-form Da Nang street address triggers confirmation and creates ticket after CONFIRM_LOC."""
+    from app.services.messenger import looks_like_danang_address
+
+    assert looks_like_danang_address("120 Điện Biên Phủ, Thanh Khê") is True
+    assert looks_like_danang_address("đường Nguyễn Văn Linh") is True
+    assert looks_like_danang_address("xin chào") is False
+    assert looks_like_danang_address("ok") is False
+
+    mock_send = AsyncMock(return_value=True)
+    mock_download = AsyncMock(return_value=b"fake-img-addr-bytes")
+    mock_triage = AsyncMock()
+    mock_forward = AsyncMock(return_value=(16.0655, 108.1985, "120 Điện Biên Phủ, Thanh Khê, Đà Nẵng"))
+
+    def _mock_anonymize(in_path: Path | str, out_path: Path | str, **kwargs: object) -> dict[str, object]:
+        Path(out_path).write_bytes(b"blurred-img-addr-bytes")
+        return {"faces_detected": 0, "plates_detected": 0, "total_anonymized": 0, "output_path": str(out_path), "is_blurred": False}
+
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.send_facebook_message", mock_send)
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.download_image_bytes", mock_download)
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.anonymize_image", _mock_anonymize)
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.process_incident_ai_triage", mock_triage)
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.forward_geocode_danang", mock_forward)
+
+    # User already sent image first
+    messenger_session_manager.update_image("psid_addr", "https://cdn.fbsbx.com/v/pothole.jpg")
+
+    # Step 1: User texts street address
+    addr_payload = {
+        "object": "page",
+        "entry": [
+            {
+                "id": "page_id_101",
+                "messaging": [
+                    {
+                        "sender": {"id": "psid_addr"},
+                        "recipient": {"id": "page_id_101"},
+                        "message": {"mid": "mid_addr_1", "text": "120 Điện Biên Phủ, Thanh Khê"},
+                    }
+                ],
+            }
+        ],
+    }
+    res1 = await client.post("/api/v1/webhooks/facebook", json=addr_payload)
+    assert res1.status_code == 200
+    assert "Có phải vị trí sự cố ở 120 Điện Biên Phủ, Thanh Khê, Đà Nẵng không ạ?" in mock_send.await_args.args[1]
+    assert mock_send.await_args.kwargs["quick_replies"] == [
+        ("Đúng rồi", "CONFIRM_LOC"),
+        ("Nhập lại vị trí", "RETRY_LOC"),
+    ]
+    assert len(mock_db_session.added) == 0
+
+    # Step 2: User taps "Đúng rồi" -> ticket created with real SHA-256 & EXIF metadata
+    confirm_payload = {
+        "object": "page",
+        "entry": [
+            {
+                "id": "page_id_101",
+                "messaging": [
+                    {
+                        "sender": {"id": "psid_addr"},
+                        "recipient": {"id": "page_id_101"},
+                        "message": {
+                            "mid": "mid_addr_2",
+                            "text": "Đúng rồi",
+                            "quick_reply": {"payload": "CONFIRM_LOC"},
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+    res2 = await client.post("/api/v1/webhooks/facebook", json=confirm_payload)
+    assert res2.status_code == 200
+    incident = next((o for o in mock_db_session.added if isinstance(o, Incident)), None)
+    assert incident is not None
+    assert incident.address_text == "120 Điện Biên Phủ, Thanh Khê, Đà Nẵng"
+    assert isinstance(incident.ai_classification_raw, dict)
+    assert len(incident.ai_classification_raw["image_sha256"]) == 64
+    assert isinstance(incident.ai_classification_raw["exif_meta"], dict)
+
+
+@pytest.mark.asyncio
+async def test_webhook_rate_limit_blocks_fourth_ticket(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify per-PSID rate limit rejects the 4th ticket within 10 minutes."""
+    mock_send = AsyncMock(return_value=True)
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.send_facebook_message", mock_send)
+
+    for _ in range(3):
+        messenger_session_manager.record_ticket_submission("psid_spam")
+
+    messenger_session_manager.update_image("psid_spam", "https://cdn.fbsbx.com/v/spam.jpg")
+    payload = {
+        "object": "page",
+        "entry": [
+            {
+                "id": "page_id_101",
+                "messaging": [
+                    {
+                        "sender": {"id": "psid_spam"},
+                        "recipient": {"id": "page_id_101"},
+                        "message": {
+                            "mid": "mid_spam",
+                            "attachments": [
+                                {"type": "location", "payload": {"coordinates": {"lat": 16.0611, "long": 108.2208}}}
+                            ],
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+    res = await client.post("/api/v1/webhooks/facebook", json=payload)
+    assert res.status_code == 200
+    assert "khá nhiều phản ánh" in mock_send.await_args.args[1]
+    assert messenger_session_manager.get_session("psid_spam") is None
+
+
+@pytest.mark.asyncio
+async def test_webhook_50m_spatial_dedup_increments_existing_incident(
+    client: httpx.AsyncClient,
+    mock_db_session: MockAsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify nearby open incident within 50m increments duplicate_count instead of creating a new ticket."""
+    mock_send = AsyncMock(return_value=True)
+    existing = Incident(
+        ticket_code="DN-202701-DUP1",
+        title="Ngập úng tại chỗ cũ",
+        description="Đã có người báo",
+        status="TRIAGED",
+        priority="HIGH",
+        channel="WEB",
+        address_text="Cầu Rồng, Hải Châu",
+        duplicate_count=1,
+    )
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.send_facebook_message", mock_send)
+    monkeypatch.setattr(
+        "app.api.v1.endpoints.webhooks._find_nearby_open_incident",
+        AsyncMock(return_value=existing),
+    )
+
+    messenger_session_manager.update_image("psid_dup", "https://cdn.fbsbx.com/v/dup.jpg")
+    payload = {
+        "object": "page",
+        "entry": [
+            {
+                "id": "page_id_101",
+                "messaging": [
+                    {
+                        "sender": {"id": "psid_dup"},
+                        "recipient": {"id": "page_id_101"},
+                        "message": {
+                            "mid": "mid_dup",
+                            "attachments": [
+                                {"type": "location", "payload": {"coordinates": {"lat": 16.0611, "long": 108.2208}}}
+                            ],
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+    res = await client.post("/api/v1/webhooks/facebook", json=payload)
+    assert res.status_code == 200
+    assert existing.duplicate_count == 2
+    assert mock_db_session.committed is True
+    assert len(mock_db_session.added) == 0
+    assert "DN-202701-DUP1" in mock_send.await_args.args[1]
+    assert mock_send.await_args.kwargs["buttons"][0]["payload"] == "TRACK:DN-202701-DUP1"
 

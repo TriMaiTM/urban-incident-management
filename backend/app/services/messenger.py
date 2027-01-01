@@ -1,7 +1,7 @@
 """Service for managing temporary Facebook Messenger sessions and Graph API messaging."""
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import math
 import os
@@ -23,6 +23,9 @@ class MessengerSession:
     lat: float | None = None
     long: float | None = None
     text: str | None = None
+    pending_lat: float | None = None
+    pending_long: float | None = None
+    pending_address: str | None = None
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def is_expired(self, ttl_seconds: int = 900) -> bool:
@@ -43,6 +46,7 @@ class MessengerSessionManager:
 
     def __init__(self) -> None:
         self._sessions: dict[str, MessengerSession] = {}
+        self._ticket_timestamps: dict[str, list[datetime]] = {}
 
     def get_session(self, psid: str) -> MessengerSession | None:
         """Get an existing active session for a PSID, or None if not found or expired."""
@@ -86,6 +90,60 @@ class MessengerSessionManager:
     def clear_session(self, psid: str) -> None:
         """Clear and remove a PSID session after successful ticket creation or cancellation."""
         self._sessions.pop(psid, None)
+
+    def set_pending_location(
+        self, psid: str, lat: float, long: float, address: str
+    ) -> MessengerSession:
+        """Store a forward-geocoded candidate location awaiting citizen confirmation."""
+        session = self.get_or_create_session(psid)
+        session.pending_lat = lat
+        session.pending_long = long
+        session.pending_address = address
+        session.updated_at = datetime.now(timezone.utc)
+        return session
+
+    def confirm_pending_location(self, psid: str) -> MessengerSession | None:
+        """Promote pending geocoded location into confirmed session coordinates."""
+        session = self.get_session(psid)
+        if session is None or session.pending_lat is None or session.pending_long is None:
+            return None
+        session.lat = session.pending_lat
+        session.long = session.pending_long
+        session.pending_lat = None
+        session.pending_long = None
+        session.updated_at = datetime.now(timezone.utc)
+        return session
+
+    def clear_pending_location(self, psid: str) -> None:
+        """Clear any pending geocoded candidate location."""
+        session = self.get_session(psid)
+        if session is not None:
+            session.pending_lat = None
+            session.pending_long = None
+            session.pending_address = None
+            session.updated_at = datetime.now(timezone.utc)
+
+    def is_rate_limited(
+        self, psid: str, max_tickets: int = 3, window_seconds: int = 600
+    ) -> bool:
+        """Check whether a PSID has reached the sliding-window ticket submission limit."""
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(seconds=window_seconds)
+        recent = [ts for ts in self._ticket_timestamps.get(psid, []) if ts >= cutoff]
+        if recent:
+            self._ticket_timestamps[psid] = recent
+        else:
+            self._ticket_timestamps.pop(psid, None)
+        return len(recent) >= max_tickets
+
+    def record_ticket_submission(self, psid: str) -> None:
+        """Record a completed ticket submission timestamp for rate limiting."""
+        now = datetime.now(timezone.utc)
+        self._ticket_timestamps.setdefault(psid, []).append(now)
+
+    def clear_rate_limits(self) -> None:
+        """Clear all recorded per-PSID rate limit timestamps (useful in tests)."""
+        self._ticket_timestamps.clear()
 
     def cleanup_expired_sessions(self, ttl_seconds: int = 900) -> int:
         """Remove all expired sessions from memory and return the count of purged sessions."""
@@ -429,3 +487,130 @@ async def reverse_geocode_danang(
         logger.warning("Reverse geocoding failed for (%s, %s): %s", lat, lng, exc)
 
     return fallback
+
+
+_HOUSE_NUMBER_ADDR_RE = re.compile(r"^\d+[a-zA-Z]?(?:/\d+)?\s+\S+")
+_DANANG_ADDR_KEYWORDS: tuple[str, ...] = (
+    "đường",
+    "duong",
+    "phố",
+    "kiệt",
+    "kiet",
+    "hẻm",
+    "hem",
+    "ngõ",
+    "ngo",
+    "phường",
+    "p.",
+    "quận",
+    "q.",
+    "huyện",
+    "cầu ",
+    "ngã tư",
+    "nút giao",
+    "tổ ",
+    "hải châu",
+    "hai chau",
+    "thanh khê",
+    "thanh khe",
+    "sơn trà",
+    "son tra",
+    "cẩm lệ",
+    "cam le",
+    "ngũ hành sơn",
+    "ngu hanh son",
+    "liên chiểu",
+    "lien chieu",
+    "hòa vang",
+    "hoa vang",
+    "hòa xuân",
+    "hoa xuan",
+    "hòa cường",
+    "hoa cuong",
+    "mỹ an",
+    "my an",
+    "an hải",
+    "an hai",
+)
+
+
+def looks_like_danang_address(text: str | None) -> bool:
+    """Heuristic check for whether free-form Messenger text looks like a Da Nang street address."""
+    if not text:
+        return False
+    clean = text.strip()
+    if len(clean) < 6:
+        return False
+    if _HOUSE_NUMBER_ADDR_RE.match(clean):
+        return True
+    lowered = clean.lower()
+    return any(kw in lowered for kw in _DANANG_ADDR_KEYWORDS)
+
+
+def _in_danang_bounds(lat: float, lon: float) -> bool:
+    return 15.9 <= lat <= 16.3 and 107.8 <= lon <= 108.4
+
+
+async def forward_geocode_danang(address: str) -> tuple[float, float, str] | None:
+    """Forward geocode a Da Nang street address to (lat, lon, formatted_address)."""
+    clean = address.strip()
+    if not clean or os.getenv("PYTEST_CURRENT_TEST"):
+        return None
+
+    query = clean if "đà nẵng" in clean.lower() or "da nang" in clean.lower() else f"{clean}, Đà Nẵng"
+    goong_key = (settings.GOONG_API_KEY or "").strip()
+
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            if goong_key and not goong_key.lower().startswith("your_"):
+                res = await client.get(
+                    "https://rsapi.goong.io/Geocode",
+                    params={"address": query, "api_key": goong_key},
+                )
+                if res.status_code == 200:
+                    results = res.json().get("results") or []
+                    if results:
+                        first = results[0]
+                        loc = (first.get("geometry") or {}).get("location") or {}
+                        lat_v = loc.get("lat")
+                        lng_v = loc.get("lng")
+                        fmt = first.get("formatted_address")
+                        if (
+                            isinstance(lat_v, (int, float))
+                            and isinstance(lng_v, (int, float))
+                            and _in_danang_bounds(float(lat_v), float(lng_v))
+                        ):
+                            label = fmt.strip() if isinstance(fmt, str) and fmt.strip() else query
+                            return float(lat_v), float(lng_v), label
+
+            nom_res = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "format": "jsonv2",
+                    "limit": 1,
+                    "countrycodes": "vn",
+                    "viewbox": "107.8,16.3,108.4,15.9",
+                    "bounded": 1,
+                    "accept-language": "vi",
+                    "q": query,
+                },
+                headers={"User-Agent": "danang-urban-incident-platform/1.0"},
+            )
+            if nom_res.status_code == 200:
+                items = nom_res.json() or []
+                if items:
+                    first = items[0]
+                    lat_v = float(first["lat"])
+                    lon_v = float(first["lon"])
+                    if _in_danang_bounds(lat_v, lon_v):
+                        display = first.get("display_name")
+                        if isinstance(display, str) and display.strip():
+                            parts = [p.strip() for p in display.split(",") if p.strip()]
+                            label = ", ".join(parts[:4])
+                        else:
+                            label = query
+                        return lat_v, lon_v, label
+    except Exception as exc:
+        logger.warning("Forward geocoding failed for '%s': %s", clean, exc)
+
+    return None

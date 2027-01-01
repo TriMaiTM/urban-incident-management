@@ -15,8 +15,9 @@ from fastapi import (
     Response,
     status,
 )
-from geoalchemy2.functions import ST_Contains, ST_MakePoint, ST_SetSRID
-from sqlalchemy import select
+from geoalchemy2 import Geography
+from geoalchemy2.functions import ST_Contains, ST_DWithin, ST_MakePoint, ST_SetSRID
+from sqlalchemy import cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -35,10 +36,13 @@ from app.services.messenger import (
     download_image_bytes,
     extract_coordinates_from_text,
     extract_ticket_code,
+    forward_geocode_danang,
+    looks_like_danang_address,
     messenger_session_manager,
     reverse_geocode_danang,
     send_facebook_message,
 )
+from app.services.trust_verifier import compute_image_sha256, extract_exif_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +114,29 @@ async def _resolve_danang_district(db: AsyncSession, lat: float, long: float) ->
         return val.strip() if isinstance(val, str) and val.strip() else None
     except Exception as exc:
         logger.debug("Could not resolve district name for (%s, %s): %s", lat, long, exc)
+        return None
+
+
+async def _find_nearby_open_incident(
+    db: AsyncSession, lat: float, long: float, radius_m: int = 50
+) -> Incident | None:
+    """Tìm sự cố đang mở trong bán kính radius_m (mặc định 50m) để chống tạo phiếu trùng."""
+    try:
+        point_geog = cast(ST_SetSRID(ST_MakePoint(long, lat), 4326), Geography)
+        loc_geog = cast(Incident.location, Geography)
+        stmt = (
+            select(Incident)
+            .where(
+                Incident.status.not_in(["RESOLVED", "CONFIRMED", "CLOSED", "REJECTED"]),
+                ST_DWithin(loc_geog, point_geog, radius_m),
+            )
+            .limit(1)
+        )
+        res = await db.execute(stmt)
+        val = res.scalar_one_or_none()
+        return val if isinstance(val, Incident) else None
+    except Exception as exc:
+        logger.debug("Could not check nearby open incident for (%s, %s): %s", lat, long, exc)
         return None
 
 
@@ -272,80 +299,140 @@ async def handle_facebook_webhook(
     for entry in payload.entry:
         for item in entry.messaging:
             psid = item.sender.id
+            session = None
 
             # 0. Xử lý Postback (Get Started / Persistent Menu / Button Template)
+            action_payload: str | None = None
             if item.postback and item.postback.payload:
-                await _handle_action_payload(db, psid, item.postback.payload)
-                continue
+                action_payload = item.postback.payload.strip()
+            elif item.message and item.message.quick_reply and item.message.quick_reply.payload:
+                action_payload = item.message.quick_reply.payload.strip()
 
-            if not item.message:
-                continue
-
-            # 0b. Xử lý Quick Reply click
-            if item.message.quick_reply and item.message.quick_reply.payload:
-                await _handle_action_payload(db, psid, item.message.quick_reply.payload)
-                continue
-
-            # 0c. Nếu người dùng nhắn mã phiếu DN-YYYYMM-XXXX (không đính kèm ảnh), tra cứu ngay
-            if item.message.text and not item.message.attachments:
-                queried_code = extract_ticket_code(item.message.text)
-                if queried_code and extract_coordinates_from_text(item.message.text) is None:
-                    await _send_ticket_status(db, psid, queried_code)
-                    continue
-
-            session = messenger_session_manager.get_or_create_session(psid)
-
-            # 1. Xử lý tin nhắn văn bản (quét tọa độ thông minh từ text)
-            if item.message.text:
-                session = messenger_session_manager.update_text(psid, item.message.text.strip())
-                coords = extract_coordinates_from_text(item.message.text)
-                if coords is not None:
-                    is_in_danang = await _validate_danang_geofence(db, coords[0], coords[1])
-                    if not is_in_danang:
-                        messenger_session_manager.clear_session(psid)
-                        session = None
+            if action_payload is not None:
+                if action_payload == "CONFIRM_LOC":
+                    confirmed = messenger_session_manager.confirm_pending_location(psid)
+                    if confirmed is None:
                         await send_facebook_message(
                             psid,
-                            DANANG_OUT_OF_BOUNDS_MESSAGE,
-                            quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
+                            "Chưa có địa chỉ chờ xác nhận ạ. Bạn gửi giúp mình vị trí hoặc địa chỉ sự cố nhé.",
+                            quick_replies=[
+                                ("Hướng dẫn vị trí", "GUIDE_LOCATION"),
+                                ("Hủy phiên", "CANCEL_SESSION"),
+                            ],
                         )
                         continue
-
-                    session = messenger_session_manager.update_location(psid, coords[0], coords[1])
-                    has_image_att = bool(
-                        item.message.attachments
-                        and any(a.type == "image" for a in item.message.attachments)
-                    )
-                    if not session.image_url and not has_image_att:
-                        district_name = await _resolve_danang_district(db, coords[0], coords[1])
-                        addr = await reverse_geocode_danang(
-                            coords[0], coords[1], fallback_district=district_name
-                        )
+                    session = confirmed
+                    if not session.image_url:
+                        addr_label = session.pending_address or "Đà Nẵng"
+                        session.pending_address = None
                         await send_facebook_message(
                             psid,
-                            f"Đã nhận vị trí tại {addr}. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
+                            f"Đã nhận vị trí tại {addr_label}. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
                             quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                         )
+                        continue
+                elif action_payload == "RETRY_LOC":
+                    messenger_session_manager.clear_pending_location(psid)
+                    await send_facebook_message(
+                        psid,
+                        "Bạn nhắn lại địa chỉ rõ hơn (có tên đường, phường hoặc quận) hay chia sẻ vị trí từ Maps giúp mình nhé.",
+                        quick_replies=[
+                            ("Hướng dẫn vị trí", "GUIDE_LOCATION"),
+                            ("Hủy phiên", "CANCEL_SESSION"),
+                        ],
+                    )
+                    continue
                 else:
-                    if not item.message.attachments and not session.is_complete():
-                        if session.lat is None or session.long is None:
+                    await _handle_action_payload(db, psid, action_payload)
+                    continue
+            elif not item.message:
+                continue
+            else:
+                # 0c. Nếu người dùng nhắn mã phiếu DN-YYYYMM-XXXX (không đính kèm ảnh), tra cứu ngay
+                if item.message.text and not item.message.attachments:
+                    queried_code = extract_ticket_code(item.message.text)
+                    if queried_code and extract_coordinates_from_text(item.message.text) is None:
+                        await _send_ticket_status(db, psid, queried_code)
+                        continue
+
+                session = messenger_session_manager.get_or_create_session(psid)
+
+                # 1. Xử lý tin nhắn văn bản (quét tọa độ thông minh từ text)
+                if item.message.text:
+                    coords = extract_coordinates_from_text(item.message.text)
+                    if coords is not None:
+                        session = messenger_session_manager.update_text(psid, item.message.text.strip())
+                        is_in_danang = await _validate_danang_geofence(db, coords[0], coords[1])
+                        if not is_in_danang:
+                            messenger_session_manager.clear_session(psid)
+                            session = None
                             await send_facebook_message(
                                 psid,
-                                LOCATION_GUIDANCE_MESSAGE,
-                                quick_replies=[
-                                    ("Tra cứu mã phiếu", "TRACK_TICKET"),
-                                    ("Hủy phiên", "CANCEL_SESSION"),
-                                ],
+                                DANANG_OUT_OF_BOUNDS_MESSAGE,
+                                quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
                             )
-                        else:
+                            continue
+
+                        session = messenger_session_manager.update_location(psid, coords[0], coords[1])
+                        has_image_att = bool(
+                            item.message.attachments
+                            and any(a.type == "image" for a in item.message.attachments)
+                        )
+                        if not session.image_url and not has_image_att:
+                            district_name = await _resolve_danang_district(db, coords[0], coords[1])
+                            addr = await reverse_geocode_danang(
+                                coords[0], coords[1], fallback_district=district_name
+                            )
                             await send_facebook_message(
                                 psid,
-                                "Bên mình đã ghi nhận vị trí rồi ạ. Bạn gửi thêm 1 ảnh hiện trường để hoàn tất nhé.",
+                                f"Đã nhận vị trí tại {addr}. Bạn gửi giúp 1 ảnh hiện trường để bên mình kiểm tra nhé.",
                                 quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                             )
+                    else:
+                        clean_text = item.message.text.strip()
+                        if (
+                            not item.message.attachments
+                            and not session.is_complete()
+                            and session.lat is None
+                            and looks_like_danang_address(clean_text)
+                        ):
+                            geo = await forward_geocode_danang(clean_text)
+                            if geo is not None:
+                                geo_lat, geo_lon, geo_addr = geo
+                                if await _validate_danang_geofence(db, geo_lat, geo_lon):
+                                    messenger_session_manager.set_pending_location(
+                                        psid, geo_lat, geo_lon, geo_addr
+                                    )
+                                    await send_facebook_message(
+                                        psid,
+                                        f"Có phải vị trí sự cố ở {geo_addr} không ạ?",
+                                        quick_replies=[
+                                            ("Đúng rồi", "CONFIRM_LOC"),
+                                            ("Nhập lại vị trí", "RETRY_LOC"),
+                                        ],
+                                    )
+                                    continue
+
+                        session = messenger_session_manager.update_text(psid, clean_text)
+                        if not item.message.attachments and not session.is_complete():
+                            if session.lat is None or session.long is None:
+                                await send_facebook_message(
+                                    psid,
+                                    LOCATION_GUIDANCE_MESSAGE,
+                                    quick_replies=[
+                                        ("Tra cứu mã phiếu", "TRACK_TICKET"),
+                                        ("Hủy phiên", "CANCEL_SESSION"),
+                                    ],
+                                )
+                            else:
+                                await send_facebook_message(
+                                    psid,
+                                    "Bên mình đã ghi nhận vị trí rồi ạ. Bạn gửi thêm 1 ảnh hiện trường để hoàn tất nhé.",
+                                    quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
+                                )
 
             # 2. Xử lý tệp đính kèm (attachments: ảnh, location native, hoặc link chia sẻ bản đồ)
-            if item.message.attachments and session is not None:
+            if item.message and item.message.attachments and session is not None:
                 image_prompt_sent = False
                 for att in item.message.attachments:
                     if att.type == "location" and att.payload and att.payload.coordinates:
@@ -425,6 +512,44 @@ async def handle_facebook_webhook(
                     assert session.lat is not None
                     assert session.long is not None
 
+                    # Anti-spam layer 1: per-PSID sliding-window rate limit (3 tickets / 10 min)
+                    if messenger_session_manager.is_rate_limited(psid):
+                        messenger_session_manager.clear_session(psid)
+                        await send_facebook_message(
+                            psid,
+                            "Bạn vừa gửi khá nhiều phản ánh trong thời gian ngắn. Vui lòng đợi vài phút rồi gửi lại giúp mình nhé.",
+                        )
+                        continue
+
+                    # Anti-spam layer 2: 50m spatial deduplication for open incidents
+                    nearby = await _find_nearby_open_incident(
+                        db, session.lat, session.long, radius_m=50
+                    )
+                    if nearby is not None:
+                        nearby.duplicate_count = int(nearby.duplicate_count or 0) + 1
+                        await db.commit()
+                        messenger_session_manager.clear_session(psid)
+                        await send_facebook_message(
+                            psid,
+                            (
+                                f"Vị trí này đã có phản ánh đang được xử lý rồi ạ ({nearby.ticket_code}). "
+                                f"Bên mình đã ghi nhận thêm lượt báo của bạn để ưu tiên kiểm tra sớm hơn nhé."
+                            ),
+                            buttons=[
+                                {
+                                    "type": "postback",
+                                    "title": "Xem tiến độ phiếu",
+                                    "payload": f"TRACK:{nearby.ticket_code}",
+                                },
+                                {
+                                    "type": "postback",
+                                    "title": "Báo sự cố mới",
+                                    "payload": "REPORT_NEW",
+                                },
+                            ],
+                        )
+                        continue
+
                     image_bytes = await download_image_bytes(session.image_url)
                     private_dir, public_dir = _get_upload_dirs()
 
@@ -443,6 +568,27 @@ async def handle_facebook_webhook(
                     now = datetime.now(timezone.utc)
                     month_str = now.strftime("%Y%m")
 
+                    # Anti-spam layer 3: real image SHA-256 + EXIF metadata for IOC trust scoring
+                    image_sha256 = compute_image_sha256(image_bytes)
+                    exif_meta = extract_exif_metadata(
+                        image_bytes,
+                        reported_lat=session.lat,
+                        reported_lon=session.long,
+                        now=now,
+                    )
+                    duplicate_image_ticket: str | None = None
+                    try:
+                        dup_img_stmt = (
+                            select(Incident.ticket_code)
+                            .where(Incident.ai_classification_raw["image_sha256"].astext == image_sha256)
+                            .limit(1)
+                        )
+                        dup_val = (await db.execute(dup_img_stmt)).scalar_one_or_none()
+                        if isinstance(dup_val, str) and dup_val:
+                            duplicate_image_ticket = dup_val
+                    except Exception:
+                        duplicate_image_ticket = None
+
                     # Sinh mã phiếu DN-YYYYMM-XXXX với collision guard (Bài học 13)
                     service_request_id = f"DN-{month_str}-{''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(4))}"
                     for _ in range(5):
@@ -456,7 +602,7 @@ async def handle_facebook_webhook(
                         service_request_id = f"DN-{month_str}-{''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(4))}"
 
                     district_name = await _resolve_danang_district(db, session.lat, session.long)
-                    address_text = await reverse_geocode_danang(
+                    address_text = session.pending_address or await reverse_geocode_danang(
                         session.lat, session.long, fallback_district=district_name
                     )
 
@@ -473,6 +619,11 @@ async def handle_facebook_webhook(
                         district=district_name,
                         location=ST_SetSRID(ST_MakePoint(session.long, session.lat), 4326),
                         duplicate_count=0,
+                        ai_classification_raw={
+                            "image_sha256": image_sha256,
+                            "exif_meta": exif_meta,
+                            "duplicate_image_ticket": duplicate_image_ticket,
+                        },
                         sla_due_at=calculate_sla_due_at("NORMAL", now),
                         created_at=now,
                     )
@@ -496,6 +647,7 @@ async def handle_facebook_webhook(
 
                     db.add_all([incident, orig_media, anon_media, history])
                     await db.commit()
+                    messenger_session_manager.record_ticket_submission(psid)
 
                     background_tasks.add_task(
                         process_incident_ai_triage,
