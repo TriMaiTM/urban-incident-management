@@ -1,6 +1,6 @@
 """Endpoints for Facebook Messenger Webhooks."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import secrets
 import string
@@ -52,7 +52,7 @@ DANANG_OUT_OF_BOUNDS_MESSAGE = (
 LOCATION_GUIDANCE_MESSAGE = (
     "Bạn gửi giúp mình 1 ảnh hiện trường và vị trí sự cố nhé.\n\n"
     "Cách gửi vị trí nhanh:\n"
-    "1. Mở Google Maps hoặc Apple Maps → chọn điểm sự cố → bấm Chia sẻ sang Messenger;\n"
+    "1. Mở Google Maps hoặc Apple Maps, chọn điểm sự cố rồi bấm Chia sẻ sang Messenger;\n"
     "2. Hoặc dán thẳng tọa độ vào đây (ví dụ: 16.0611, 108.2208)."
 )
 
@@ -146,17 +146,22 @@ async def _send_ticket_status(db: AsyncSession, psid: str, ticket_code: str) -> 
     )
     sla_text = ""
     if incident.sla_due_at is not None:
-        sla_text = f"\nHạn xử lý (SLA): {incident.sla_due_at.strftime('%H:%M %d/%m/%Y')} UTC"
+        vn_tz = timezone(timedelta(hours=7))
+        sla_vn = (
+            incident.sla_due_at.astimezone(vn_tz)
+            if incident.sla_due_at.tzinfo is not None
+            else incident.sla_due_at + timedelta(hours=7)
+        )
+        sla_text = f"\nDự kiến hoàn tất trước {sla_vn.strftime('%H:%M %d/%m/%Y')}."
 
     location_text = incident.address_text or (
         f"{incident.district}, Đà Nẵng" if incident.district else "Đà Nẵng"
     )
     msg = (
-        f"📋 Trạng thái phiếu {incident.ticket_code}\n"
-        f"• Tình trạng: {status_vi}\n"
-        f"• Nội dung: {incident.title}\n"
-        f"• Địa điểm: {location_text}\n"
-        f"• Đơn vị: {dept_name}"
+        f"Phiếu {incident.ticket_code} hiện đang ở trạng thái: {status_vi}.\n"
+        f"Nội dung: {incident.title}\n"
+        f"Địa điểm: {location_text}\n"
+        f"Đơn vị phụ trách: {dept_name}"
         f"{sla_text}"
     )
     await send_facebook_message(
