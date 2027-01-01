@@ -164,10 +164,12 @@ async def test_redeem_reward_checks_balance_and_creates_voucher():
     mock_db.refresh = AsyncMock(side_effect=_fake_refresh)
     mock_db.execute = AsyncMock(
         side_effect=[
-            # Call 1: redeem 50-pt voucher (enough: 75 available)
+            # Call 1: lock user row + redeem 50-pt voucher (enough: 75 available)
+            SimpleNamespace(),
             SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: incs)),
             SimpleNamespace(scalar=lambda: 0),
-            # Call 2: redeem 150-pt helmet (insufficient: 25 available after 50 redeemed)
+            # Call 2: lock user row + redeem 150-pt helmet (insufficient: 25 available after 50 redeemed)
+            SimpleNamespace(),
             SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: incs)),
             SimpleNamespace(scalar=lambda: 50),
         ]

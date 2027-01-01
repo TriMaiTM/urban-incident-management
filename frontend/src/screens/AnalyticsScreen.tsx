@@ -1,12 +1,12 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Activity, AlertTriangle, Clock, Download, MapPin, Smile, Target } from 'lucide-react'
 import { Avatar, Button, EmptyState, ErrorState, IconChip, PillTab, Skeleton, cn, ic } from '../components/primitives'
 import { MapBentoViewport, MetricBentoCard } from '../components/data'
 import { AdminRail } from '../components/nav'
 import { getTickets, remainingSec, useTicketVersion } from '../data/tickets'
-import { API_BASE_URL, getAuthToken } from '../lib/backend-api'
+import { API_BASE_URL, apiGetAnalyticsSummary, getAuthToken, getStoredUser, type ApiAnalyticsSummaryOut } from '../lib/backend-api'
 
 type DistrictStat = {
   name: string
@@ -41,32 +41,45 @@ const KIND_FILTERS: { id: 'all' | 'flood' | 'road' | 'tree' | 'trash' | 'light';
 
 export default function AnalyticsScreen() {
   const ticketVer = useTicketVersion()
-  const forced = new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state')
   const [period, setPeriod] = useState(PERIODS[0])
   const [kindFilter, setKindFilter] = useState<'all' | 'flood' | 'road' | 'tree' | 'trash' | 'light'>('all')
   const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(forced === 'error')
-  const [sel, setSel] = useState('Ngũ Hành Sơn')
+  const [failed, setFailed] = useState(false)
+  const [sel, setSel] = useState('Hải Châu')
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [summary, setSummary] = useState<ApiAnalyticsSummaryOut | null>(null)
+
+  const loadSummary = useCallback(async () => {
+    try {
+      const res = await apiGetAnalyticsSummary()
+      setSummary(res)
+      setFailed(false)
+    } catch {
+      setFailed(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 450)
-    return () => clearTimeout(t)
-  }, [])
+    queueMicrotask(() => {
+      void loadSummary()
+    })
+  }, [loadSummary, ticketVer])
 
   const switchPeriod = (v: string) => {
     setPeriod(v)
-    setLoading(true)
-    setTimeout(() => setLoading(false), 300)
+    setNowMs(Date.now())
   }
 
   const allRealTickets = useMemo(() => {
+    void ticketVer
     const days = period === PERIODS[0] ? 7 : 30
-    const cutoff = Date.now() - days * 86_400_000
+    const cutoff = nowMs - days * 86_400_000
     return getTickets().filter(
       (t) => t.submittedAt >= cutoff && (kindFilter === 'all' || t.kind === kindFilter),
     )
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticketVer, period, kindFilter])
+  }, [ticketVer, period, kindFilter, nowMs])
 
   const districtStats = useMemo<DistrictStat[]>(() => {
     return DISTRICT_CENTERS.map((dc) => {
@@ -87,34 +100,30 @@ export default function AnalyticsScreen() {
     })
   }, [allRealTickets])
 
-  // Select the district with the most incidents by default when real data arrives
-  useEffect(() => {
-    const top = [...districtStats].sort((a, b) => b.count - a.count)[0]
-    if (top && top.count > 0) {
-      setSel(top.name)
-    }
-  }, [districtStats])
-
-  const totalIncidents = allRealTickets.length
-  const empty = forced === 'empty' || totalIncidents === 0
+  const totalIncidents = allRealTickets.length || summary?.total_incidents || 0
+  const empty = totalIncidents === 0
 
   const slaComplianceRate = useMemo(() => {
-    if (allRealTickets.length === 0) return 0
-    const within = allRealTickets.filter((t) => remainingSec(t) >= 0).length
-    return Math.round((within / allRealTickets.length) * 100)
-  }, [allRealTickets])
+    if (allRealTickets.length > 0) {
+      const within = allRealTickets.filter((t) => remainingSec(t) >= 0).length
+      return Math.round((within / allRealTickets.length) * 100)
+    }
+    return Math.round(summary?.sla_compliance?.compliance_rate ?? 0)
+  }, [allRealTickets, summary])
 
   const avgResolutionMinutes = useMemo(() => {
     const resolved = allRealTickets.filter(
       (t) => ['RESOLVED', 'CONFIRMED', 'CLOSED'].includes(t.status) && t.at.RESOLVED,
     )
-    if (resolved.length === 0) return 0
-    const sumMin = resolved.reduce(
-      (acc, t) => acc + Math.max(1, Math.round(((t.at.RESOLVED ?? t.submittedAt) - t.submittedAt) / 60000)),
-      0,
-    )
-    return Math.round(sumMin / resolved.length)
-  }, [allRealTickets])
+    if (resolved.length > 0) {
+      const sumMin = resolved.reduce(
+        (acc, t) => acc + Math.max(1, Math.round(((t.at.RESOLVED ?? t.submittedAt) - t.submittedAt) / 60000)),
+        0,
+      )
+      return Math.round(sumMin / resolved.length)
+    }
+    return Math.round(summary?.avg_resolution_time_minutes ?? 0)
+  }, [allRealTickets, summary])
 
   const satisfactionScore = useMemo(() => {
     const rated = allRealTickets.filter((t) => typeof t.rated === 'number' && t.rated > 0)
@@ -122,9 +131,10 @@ export default function AnalyticsScreen() {
       const avgStars = rated.reduce((s, t) => s + (t.rated ?? 5), 0) / rated.length
       return Math.round(avgStars * 20)
     }
+    if (summary?.satisfaction_score) return Math.round(summary.satisfaction_score)
     const completed = allRealTickets.filter((t) => ['CONFIRMED', 'CLOSED'].includes(t.status))
     return completed.length > 0 ? 100 : 0
-  }, [allRealTickets])
+  }, [allRealTickets, summary])
 
   const current = districtStats.find((d) => d.name === sel) ?? districtStats[0]
   const activeDistricts = districtStats.filter((d) => d.count > 0)
@@ -148,7 +158,7 @@ export default function AnalyticsScreen() {
     <div className="flex flex-1 items-center justify-center">
       <div className="rounded-card bg-card p-8 text-center shadow-card">
         <ErrorState text="Không tải được số liệu" />
-        <Button variant="subtle" onClick={() => setFailed(false)}>
+        <Button variant="subtle" onClick={() => { setLoading(true); void loadSummary() }}>
           Thử lại
         </Button>
       </div>
@@ -360,7 +370,7 @@ export default function AnalyticsScreen() {
               </Button>
               <PillTab tone="ink" items={PERIODS} value={period} onChange={switchPeriod} />
               <a href="/profile" aria-label="Hồ sơ">
-                <Avatar name="Nguyễn Hoàng Anh" size={48} online />
+                <Avatar name={getStoredUser()?.full_name || 'Quản trị hệ thống'} size={48} online />
               </a>
             </div>
           </header>

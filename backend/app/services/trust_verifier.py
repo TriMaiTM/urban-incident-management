@@ -5,10 +5,17 @@ from __future__ import annotations
 import hashlib
 import io
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal, TypedDict
 
 from PIL import ExifTags, Image
+
+try:
+    from zoneinfo import ZoneInfo
+
+    _VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+except Exception:
+    _VN_TZ = timezone(timedelta(hours=7))
 
 
 class ExifEvidenceMeta(TypedDict):
@@ -106,7 +113,8 @@ def extract_exif_metadata(
             if captured_raw:
                 try:
                     dt = datetime.strptime(str(captured_raw).strip(), "%Y:%m:%d %H:%M:%S")
-                    dt = dt.replace(tzinfo=timezone.utc)
+                    # Smartphones in Vietnam write naive EXIF timestamps in local UTC+7
+                    dt = dt.replace(tzinfo=_VN_TZ).astimezone(timezone.utc)
                     captured_iso = dt.isoformat()
                     ref_now = now or datetime.now(timezone.utc)
                     age_hours = round(max(0.0, (ref_now - dt).total_seconds() / 3600.0), 1)
@@ -162,7 +170,7 @@ def evaluate_incident_trust(
     authenticity_note: str | None = None,
 ) -> TrustEvaluationResult:
     """Compute a 0..100 trust score with human-readable Vietnamese flags and positive signals."""
-    score = 75
+    score = 60
     flags: list[str] = []
     positives: list[str] = []
 

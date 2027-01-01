@@ -274,6 +274,53 @@
         ]
       }
     },
+    "/api/v1/auth/shift": {
+      "patch": {
+        "tags": [
+          "Authentication & Profile"
+        ],
+        "summary": "Cập nhật trạng thái nhận ca / kết thúc ca trực của cán bộ hiện trường",
+        "description": "Lưu trạng thái nhận ca/kết thúc ca trực thật vào PostgreSQL để IOC theo dõi.",
+        "operationId": "update_my_shift_api_v1_auth_shift_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserShiftUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -1121,6 +1168,25 @@
               "title": "Assigned Technician Id"
             },
             "description": "Lọc theo ID kỹ thuật viên phụ trách"
+          },
+          {
+            "name": "assigned_department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Lọc theo ID đơn vị phụ trách",
+              "title": "Assigned Department Id"
+            },
+            "description": "Lọc theo ID đơn vị phụ trách"
           },
           {
             "name": "mine",
@@ -2606,10 +2672,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Lọc theo mã dịch vụ công (예: FLOODING, ROAD_DAMAGE)",
+              "description": "Lọc theo mã dịch vụ công (ví dụ: FLOODING, ROAD_DAMAGE)",
               "title": "Service Code"
             },
-            "description": "Lọc theo mã dịch vụ công (예: FLOODING, ROAD_DAMAGE)"
+            "description": "Lọc theo mã dịch vụ công (ví dụ: FLOODING, ROAD_DAMAGE)"
           },
           {
             "name": "status",
@@ -3818,6 +3884,11 @@
             "type": "integer",
             "title": "Crew Count"
           },
+          "on_shift_count": {
+            "type": "integer",
+            "title": "On Shift Count",
+            "default": 0
+          },
           "active_incidents": {
             "type": "integer",
             "title": "Active Incidents"
@@ -4162,6 +4233,18 @@
             ],
             "title": "Category Code"
           },
+          "assigned_department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Department Id"
+          },
           "assigned_department_code": {
             "anyOf": [
               {
@@ -4172,6 +4255,30 @@
               }
             ],
             "title": "Assigned Department Code"
+          },
+          "assigned_technician_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Technician Id"
+          },
+          "citizen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citizen Id"
           },
           "duplicate_count": {
             "type": "integer",
@@ -4230,18 +4337,6 @@
             ],
             "title": "Updated At"
           },
-          "citizen_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Citizen Id"
-          },
           "citizen_contact": {
             "anyOf": [
               {
@@ -4252,18 +4347,6 @@
               }
             ],
             "title": "Citizen Contact"
-          },
-          "assigned_technician_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Assigned Technician Id"
           },
           "assigned_technician_name": {
             "anyOf": [
@@ -5089,6 +5172,18 @@
             ],
             "title": "Category Code"
           },
+          "assigned_department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Department Id"
+          },
           "assigned_department_code": {
             "anyOf": [
               {
@@ -5099,6 +5194,30 @@
               }
             ],
             "title": "Assigned Department Code"
+          },
+          "assigned_technician_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Technician Id"
+          },
+          "citizen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citizen Id"
           },
           "duplicate_count": {
             "type": "integer",
@@ -6310,6 +6429,23 @@
             "title": "Is Locked",
             "default": false
           },
+          "is_on_shift": {
+            "type": "boolean",
+            "title": "Is On Shift",
+            "default": false
+          },
+          "shift_started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shift Started At"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -6423,6 +6559,20 @@
           "password"
         ],
         "title": "UserRegisterIn"
+      },
+      "UserShiftUpdateIn": {
+        "properties": {
+          "is_on_shift": {
+            "type": "boolean",
+            "title": "Is On Shift",
+            "description": "Trạng thái nhận ca trực (True: đang trực, False: kết thúc ca)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_on_shift"
+        ],
+        "title": "UserShiftUpdateIn"
       },
       "ValidationError": {
         "properties": {

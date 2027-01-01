@@ -1,26 +1,19 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
+import Link from 'next/link'
 import { Check, Copy, Download, MapPin, Play } from 'lucide-react'
 import { Button, Dropdown, Skeleton, cn, ic } from '../components/primitives'
 import { InputField } from '../components/data'
-import { kindLabel } from './HomeScreen'
-import { getTickets, statusLabel } from '../data/tickets'
 import { zoneSeed, zonesGeoJson } from './ZonesScreen'
-import { apiCreateOpen311Request, apiGetOpen311Services, apiListOpen311Requests, apiListZones } from '../lib/backend-api'
+import { API_BASE_URL, apiCreateOpen311Request, apiGetOpen311Services, apiListOpen311Requests, apiListZones } from '../lib/backend-api'
 
-const BASE = 'https://api.urbana.danang.gov.vn/open311/v2'
+const BASE = `${API_BASE_URL}/open311/v2`
 const services = [
   { service_code: 'FLOOD', service_name: 'Ngập úng', type: 'realtime' }, { service_code: 'TREE', service_name: 'Cây đổ', type: 'realtime' },
   { service_code: 'ROAD', service_name: 'Hư hỏng mặt đường', type: 'realtime' }, { service_code: 'MANHOLE', service_name: 'Hố ga, nắp cống', type: 'realtime' },
   { service_code: 'LIGHT', service_name: 'Đèn chiếu sáng', type: 'realtime' }, { service_code: 'TRASH', service_name: 'Rác thải', type: 'realtime' },
 ]
-const codeOf: Record<string, string> = { road: 'ROAD', flood: 'FLOOD', tree: 'TREE', trash: 'TRASH', light: 'LIGHT' }
-const requests = getTickets().map((t) => ({
-  service_request_id: t.id, status: ['CONFIRMED', 'CLOSED', 'REJECTED'].includes(t.status) ? 'closed' : 'open', status_notes: statusLabel[t.status],
-  service_code: codeOf[t.kind], service_name: kindLabel[t.kind] === 'Đường' ? 'Hư hỏng mặt đường' : kindLabel[t.kind],
-  description: t.title, address: `${t.address}`, lat: t.gps.lat, long: t.gps.lng, requested_datetime: new Date(t.submittedAt).toISOString(),
-}))
 type Id = 'services' | 'post' | 'get'
 const endpoints: { id: Id; method: 'GET' | 'POST'; path: string; title: string; desc: string }[] = [
   { id: 'services', method: 'GET', path: '/services.json', title: 'Danh mục dịch vụ', desc: 'Liệt kê các loại sự cố có thể phản ánh.' },
@@ -79,36 +72,28 @@ export default function Open311Screen() {
     setBusy(true); setRes(null)
     const t0 = performance.now()
     let status = 200, body: unknown
-    if (new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state') === 'error') {
-      await new Promise((r) => setTimeout(r, 600))
-      status = 500
-      body = [{ code: 500, description: 'Internal server error' }]
-    } else {
-      try {
-        if (sel === 'services') {
-          body = await apiGetOpen311Services()
-        } else if (sel === 'post') {
-          status = 201
-          body = await apiCreateOpen311Request({
-            service_code: f.service_code,
-            lat: Number(f.lat),
-            long: Number(f.long),
-            address_string: f.address_string || undefined,
-            description: f.description,
-          })
-        } else {
-          body = await apiListOpen311Requests({
-            service_code: svc !== ALL ? svc : undefined,
-            status: stat !== ALL ? stat : undefined,
-            limit: Number(limit),
-          })
-        }
-      } catch {
-        await new Promise((r) => setTimeout(r, 600))
-        if (sel === 'services') body = services
-        else if (sel === 'post') { status = 201; body = [{ service_request_id: `DN-202610-${150 + Math.floor(Math.random() * 40)}`, service_notice: 'Phản ánh đã được tiếp nhận', account_id: null, token: Math.random().toString(36).slice(2, 12) }] }
-        else body = requests.filter((r) => (svc === ALL || r.service_code === svc) && (stat === ALL || r.status === stat)).slice(0, Number(limit))
+    try {
+      if (sel === 'services') {
+        body = await apiGetOpen311Services()
+      } else if (sel === 'post') {
+        status = 201
+        body = await apiCreateOpen311Request({
+          service_code: f.service_code,
+          lat: Number(f.lat),
+          long: Number(f.long),
+          address_string: f.address_string || undefined,
+          description: f.description,
+        })
+      } else {
+        body = await apiListOpen311Requests({
+          service_code: svc !== ALL ? svc : undefined,
+          status: stat !== ALL ? stat : undefined,
+          limit: Number(limit),
+        })
       }
+    } catch (err) {
+      status = 500
+      body = [{ code: 500, description: err instanceof Error ? err.message : 'Request failed' }]
     }
     setRes({ status, ms: Math.round(performance.now() - t0), body }); setBusy(false)
   }
@@ -142,7 +127,7 @@ export default function Open311Screen() {
       <div className="mx-auto w-full max-w-[1440px] p-4">
         <header className="animate-rise mb-4 flex items-end justify-between">
           <div>
-            <a href="/" className="mb-3 inline-flex items-center gap-2 text-[14px] font-bold"><span className="flex size-8 items-center justify-center rounded-full bg-ink text-white"><MapPin size={16} {...ic} /></span>Urbana · Developers</a>
+            <Link href="/" className="mb-3 inline-flex items-center gap-2 text-[14px] font-bold"><span className="flex size-8 items-center justify-center rounded-full bg-ink text-white"><MapPin size={16} {...ic} /></span>Urbana · Developers</Link>
             <h1 className="text-[24px] font-bold">Open311 API</h1>
             <p className="mt-1 text-[12px] text-muted">Dữ liệu phản ánh đô thị mở của thành phố Đà Nẵng, chuẩn GeoReport v2</p>
           </div>
@@ -178,7 +163,7 @@ export default function Open311Screen() {
               <Button icon={Play} loading={busy} onClick={run}>Gửi yêu cầu</Button>
             </div>
 
-            {sel === 'services' && <p className="rounded-tile bg-surface p-3 text-[14px] text-muted">Endpoint này không có tham số. Bấm "Gửi yêu cầu" để lấy danh mục dịch vụ.</p>}
+            {sel === 'services' && <p className="rounded-tile bg-surface p-3 text-[14px] text-muted">Endpoint này không có tham số. Bấm &quot;Gửi yêu cầu&quot; để lấy danh mục dịch vụ.</p>}
             {sel === 'get' && (
               <div className="grid grid-cols-3 gap-3">
                 <div><span className="mb-1 block text-[12px] text-muted">service_code</span><Dropdown placeholder="Loại" value={svc} options={[ALL, ...services.map((s) => s.service_code)]} onChange={setSvc} /></div>
@@ -211,7 +196,7 @@ export default function Open311Screen() {
               </div>
               <div className="max-h-[420px] flex-1 overflow-auto">
                 {busy && <div className="space-y-2"><Skeleton dark className="h-4 w-1/3" /><Skeleton dark className="h-4 w-2/3" /><Skeleton dark className="h-4 w-1/2" /><Skeleton dark className="h-4 w-3/4" /></div>}
-                {!busy && !res && <p className="text-[14px] text-white/50">Chưa có phản hồi. Bấm "Gửi yêu cầu" để thử.</p>}
+                {!busy && !res && <p className="text-[14px] text-white/50">Chưa có phản hồi. Bấm &quot;Gửi yêu cầu&quot; để thử.</p>}
                 {!busy && res && <Json data={res.body} />}
               </div>
             </div>

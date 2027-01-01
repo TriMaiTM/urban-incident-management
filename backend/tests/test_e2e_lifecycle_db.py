@@ -21,8 +21,8 @@ from scripts.seed_data import seed_all_data
 from scripts.seed_demo import seed_demo
 
 
-def _create_jpeg_bytes() -> bytes:
-    img = np.full((120, 160, 3), (50, 120, 200), dtype=np.uint8)
+def _create_jpeg_bytes(color: tuple[int, int, int] = (50, 120, 200)) -> bytes:
+    img = np.full((120, 160, 3), color, dtype=np.uint8)
     cv2.circle(img, (80, 60), 25, (255, 255, 255), -1)
     ok, buf = cv2.imencode(".jpg", img)
     assert ok
@@ -163,7 +163,7 @@ async def test_live_db_end_to_end_full_lifecycle(client: httpx.AsyncClient, tmp_
 
         tech_login = await client.post(
             "/api/v1/auth/login",
-            json={"username": "technician@danang.gov.vn", "password": "Password123@"},
+            json={"username": "tech.thoatnuoc@danang.gov.vn", "password": "Password123@"},
         )
         assert tech_login.status_code == 200, tech_login.text
         tech_body = tech_login.json()
@@ -250,7 +250,7 @@ async def test_live_db_end_to_end_full_lifecycle(client: httpx.AsyncClient, tmp_
                 "proof_latitude": "16.0607",
                 "proof_longitude": "108.2163",
             },
-            files={"proof_image": ("e2e_proof1.jpg", img_bytes, "image/jpeg")},
+            files={"proof_image": ("e2e_proof1.jpg", _create_jpeg_bytes(color=(30, 140, 60)), "image/jpeg")},
         )
         assert res_resolve1.status_code == 200, res_resolve1.text
         assert res_resolve1.json()["status"] == "RESOLVED"
@@ -302,7 +302,7 @@ async def test_live_db_end_to_end_full_lifecycle(client: httpx.AsyncClient, tmp_
                 "proof_latitude": "16.0606",
                 "proof_longitude": "108.2162",
             },
-            files={"proof_image": ("e2e_proof2.jpg", img_bytes, "image/jpeg")},
+            files={"proof_image": ("e2e_proof2.jpg", _create_jpeg_bytes(color=(20, 180, 90)), "image/jpeg")},
         )
         assert res_resolve2.status_code == 200, res_resolve2.text
         assert res_resolve2.json()["status"] == "RESOLVED"

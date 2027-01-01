@@ -3,63 +3,155 @@
 import { useEffect, useState } from 'react'
 import { Check, Clock, Construction, Droplets, Image as ImageIcon, Lightbulb, Send, Star, Trash2, TreeDeciduous, Users } from 'lucide-react'
 import { Avatar, Button, EmptyState, ErrorState, IconChip, Skeleton, StatusPill, Toast, cn, ic, type Level } from '../components/primitives'
-import { CompareEvidence, EvidenceUploadCard, InputField, Timeline } from '../components/data'
+import { CompareEvidence, InputField, Timeline } from '../components/data'
 import { CitizenTabBar, TopPillNav } from '../components/nav'
 import { fmtClock, useTick } from './technicianData'
-import { citizenStep, clock, deadlineOf, getTickets, gpsDeviation, hydrateTicketDetail, levelOf, remainingSec, setStatus, timesOf, useTicketVersion, type Status, type Ticket } from '../data/tickets'
+import {
+  citizenStep,
+  clock,
+  deadlineOf,
+  gpsDeviation,
+  levelOf,
+  mapApiIncidentToTicket,
+  remainingSec,
+  timesOf,
+  upsertBackendIncident,
+  type Status,
+  type Ticket,
+} from '../data/tickets'
+import {
+  apiGetIncidentDetail,
+  apiSubmitIncidentFeedback,
+  getStoredUser,
+  type ApiIncidentDetailOut,
+} from '../lib/backend-api'
 
 type Kind = 'flood' | 'road' | 'tree' | 'trash' | 'light'
 type Track = {
-  code: string; title: string; address: string; kind: Kind; level: Level; status: Status
-  step: number; remaining: number; unit: string; ktv: string; promise: string; note: string; times: string[]; gpsDev?: number
-  rated?: number; imageUrl?: string; afterImageUrl?: string
+  code: string
+  title: string
+  address: string
+  kind: Kind
+  level: Level
+  status: Status
+  step: number
+  remaining: number
+  unit: string
+  ktv: string
+  promise: string
+  note: string
+  times: string[]
+  gpsDev?: number
+  rated?: number
+  imageUrl?: string
+  afterImageUrl?: string
+  citizenId?: string | null
 }
 const kindIcon = { flood: Droplets, road: Construction, tree: TreeDeciduous, trash: Trash2, light: Lightbulb }
 const steps = ['Tiếp nhận', 'Phân loại', 'Giao việc', 'Đang xử lý', 'Đã khắc phục']
 const noteOf = (t: Ticket) =>
-  t.status === 'IN_PROGRESS' ? 'Đang xử lý tại hiện trường.' : t.status === 'REOPENED' ? 'Phiếu được mở lại để xử lý bổ sung.' : t.status === 'REJECTED' ? (t.reason ?? '') : t.note ?? ''
+  t.status === 'IN_PROGRESS'
+    ? 'Đang xử lý tại hiện trường.'
+    : t.status === 'REOPENED'
+      ? 'Phiếu được mở lại để xử lý bổ sung.'
+      : t.status === 'REJECTED'
+        ? (t.reason ?? '')
+        : (t.note ?? '')
+
 const trackOf = (t: Ticket): Track => ({
-  code: t.id, title: t.title, address: t.address, kind: t.kind, level: levelOf(t), status: t.status, step: citizenStep(t.status), remaining: remainingSec(t),
-  unit: t.unit, ktv: t.ktv ?? 'Chờ phân công', promise: `Trước ${clock(deadlineOf(t))}`, note: noteOf(t), times: timesOf(t), gpsDev: gpsDeviation(t),
-  rated: t.rated, imageUrl: t.imageUrl, afterImageUrl: t.afterImageUrl,
+  code: t.id,
+  title: t.title,
+  address: t.address,
+  kind: t.kind,
+  level: levelOf(t),
+  status: t.status,
+  step: citizenStep(t.status),
+  remaining: remainingSec(t),
+  unit: t.unit,
+  ktv: t.ktv ?? 'Chờ phân công',
+  promise: `Trước ${clock(deadlineOf(t))}`,
+  note: noteOf(t),
+  times: timesOf(t),
+  gpsDev: t.gpsAfter ? gpsDeviation(t) : undefined,
+  rated: t.rated,
+  imageUrl: t.imageUrl,
+  afterImageUrl: t.afterImageUrl,
+  citizenId: t.citizenId ?? null,
 })
-const allTracks = () => getTickets().map(trackOf)
 
 export default function TrackingScreen({ code }: { code: string }) {
   useTick()
-  useTicketVersion()
-  const track: Track | undefined = allTracks().find((t) => t.code === code) ?? allTracks()[0]
+  const [detail, setDetail] = useState<ApiIncidentDetailOut | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [stars, setStars] = useState(0)
   const [hoverStar, setHoverStar] = useState(0)
   const [comment, setComment] = useState('')
-  const [proof, setProof] = useState<'empty' | 'scanning' | 'done'>('empty')
-  const [sent, setSent] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [sent, setSent] = useState<'confirm' | 'dispute' | null>(null)
+  const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [query, setQuery] = useState('')
+  const [searchError, setSearchError] = useState<string | null>(null)
 
   useEffect(() => {
-    void hydrateTicketDetail(code)
+    let active = true
+    apiGetIncidentDetail(code)
+      .then((d) => {
+        if (!active) return
+        setDetail(d)
+        setLoadError(null)
+        upsertBackendIncident(d)
+      })
+      .catch((err) => {
+        if (!active) return
+        setLoadError(err instanceof Error ? err.message : 'Không tìm thấy mã phiếu.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [code])
 
-  useEffect(() => { const t = setTimeout(() => setLoading(false), 600); return () => clearTimeout(t) }, [])
-  useEffect(() => {
-    if (proof !== 'scanning') return
-    const t = setTimeout(() => setProof('done'), 1400)
-    return () => clearTimeout(t)
-  }, [proof])
-
   const q = query.trim().toUpperCase()
-  const known = allTracks().find((t) => t.code === q)
-  const notFound = q.length >= 14 && !known
-  useEffect(() => { if (known && known.code !== code) window.location.href = `/tracking/${known.code}` }, [known, code])
+  useEffect(() => {
+    if (!q || q === code) return
+    if (/^DN-\d{6}-[A-Z0-9]{4}$/.test(q)) {
+      let active = true
+      apiGetIncidentDetail(q)
+        .then(() => {
+          if (active) window.location.href = `/tracking/${q}`
+        })
+        .catch(() => {
+          if (active) setSearchError('Mã không tồn tại')
+        })
+      return () => {
+        active = false
+      }
+    }
+    if (q.length >= 14) {
+      queueMicrotask(() => setSearchError('Mã không tồn tại'))
+    }
+  }, [q, code])
 
-  const say = (text: string) => { setToast(text); setTimeout(() => setToast(null), 2200) }
+  const say = (kindTone: 'success' | 'error', text: string) => {
+    setToast({ kind: kindTone, text })
+    setTimeout(() => setToast(null), 2600)
+  }
+
+  const track = detail ? trackOf(mapApiIncidentToTicket(detail)) : undefined
   const complaint = stars > 0 && stars <= 2
+  const currentUser = getStoredUser()
+  const isOwner = Boolean(currentUser?.id && track?.citizenId && currentUser.id === track.citizenId)
 
   const shell = (content: React.ReactNode) => (
     <div className="min-h-screen bg-page pb-28 md:pb-8">
-      {toast && <div className="fixed top-6 left-1/2 z-50 -translate-x-1/2 animate-rise"><Toast kind="success" text={toast} /></div>}
+      {toast && (
+        <div className="fixed top-6 left-1/2 z-50 -translate-x-1/2 animate-rise">
+          <Toast kind={toast.kind} text={toast.text} />
+        </div>
+      )}
       <div className="mx-auto w-full max-w-[1440px] p-4 md:p-8">
         <div className="hidden md:block"><TopPillNav active={2} /></div>
         <header className="animate-rise mt-2 mb-4 flex flex-col gap-3 md:mt-6 md:mb-6 md:flex-row md:items-end md:justify-between">
@@ -67,7 +159,18 @@ export default function TrackingScreen({ code }: { code: string }) {
             <h1 className="text-[24px] font-bold">Tra cứu tiến độ</h1>
             <p className="mt-1 text-[12px] text-muted">{track ? track.code : code}</p>
           </div>
-          <div className="md:w-[320px]"><InputField kind="search" placeholder="Tìm mã phiếu" onChange={setQuery} error={notFound ? 'Mã không tồn tại' : undefined} /></div>
+          <div className="md:w-[320px]">
+            <InputField
+              kind="search"
+              placeholder="Tìm mã phiếu"
+              value={query}
+              onChange={(v) => {
+                setQuery(v)
+                setSearchError(null)
+              }}
+              error={searchError ?? undefined}
+            />
+          </div>
         </header>
         {content}
       </div>
@@ -75,17 +178,42 @@ export default function TrackingScreen({ code }: { code: string }) {
     </div>
   )
 
-  if (!track)
+  if (loading) {
+    return shell(
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+        <div className="flex flex-col gap-4 md:col-span-7">
+          <Skeleton className="h-[260px] rounded-card" />
+          <Skeleton className="h-[140px] rounded-card" />
+        </div>
+        <div className="flex flex-col gap-4 md:col-span-5">
+          <Skeleton className="h-[240px] rounded-card" />
+          <Skeleton className="h-[200px] rounded-card" />
+        </div>
+      </div>,
+    )
+  }
+
+  if (!track || loadError) {
     return shell(
       <div className="mx-auto max-w-[480px] rounded-card bg-card p-8 text-center shadow-card">
-        <ErrorState text="Không tìm thấy mã phiếu" />
+        <ErrorState text={loadError || 'Không tìm thấy mã phiếu'} />
         <Button onClick={() => { window.location.href = '/' }}>Về trang chủ</Button>
       </div>,
     )
+  }
 
   const resolved = track.step >= 4
+  const rejected = track.status === 'REJECTED'
   const I = kindIcon[track.kind]
   const remaining = track.remaining
+
+  const tlSteps = rejected
+    ? [
+        { label: 'Tiếp nhận', time: track.times[0] },
+        { label: 'Phân loại', time: track.times[1] },
+        { label: 'Từ chối', time: track.times[2] },
+      ]
+    : steps.map((label, i) => ({ label, time: track.times[i] }))
 
   const hero = (
     <section
@@ -100,13 +228,15 @@ export default function TrackingScreen({ code }: { code: string }) {
         <p className="text-[12px] text-white/60">{track.title}</p>
         <p className="mt-2 text-[32px] leading-none font-bold tabular-nums md:text-[40px]">{track.code}</p>
         <div className="mt-6 flex flex-wrap items-center gap-2">
-          <span className={cn('inline-flex h-8 items-center gap-2 rounded-full bg-white/15 px-4 text-[14px] font-semibold tabular-nums', !resolved && remaining < 1800 && 'animate-pulse')}>
+          <span className={cn('inline-flex h-8 items-center gap-2 rounded-full bg-white/15 px-4 text-[14px] font-semibold tabular-nums', !resolved && !rejected && remaining < 1800 && 'animate-pulse')}>
             <Clock size={14} {...ic} />
-            {track.status === 'CLOSED'
-              ? 'Đã đóng phiếu'
-              : resolved
-                ? 'Đã nghiệm thu'
-                : fmtClock(remaining)}
+            {rejected
+              ? 'Đã từ chối'
+              : track.status === 'CLOSED'
+                ? 'Đã đóng phiếu'
+                : resolved
+                  ? 'Đã nghiệm thu'
+                  : fmtClock(remaining)}
           </span>
         </div>
       </div>
@@ -116,11 +246,7 @@ export default function TrackingScreen({ code }: { code: string }) {
   const timeline = (
     <section className="animate-rise rounded-card bg-card p-4 shadow-card md:p-6" style={{ animationDelay: '80ms' }}>
       <h2 className="mb-6 text-[16px] font-semibold">Tiến độ</h2>
-      {loading ? (
-        <div className="flex gap-3">{steps.map((s) => <Skeleton key={s} className="h-20 flex-1" />)}</div>
-      ) : (
-        <Timeline current={track.step} steps={steps.map((label, i) => ({ label, time: track.times[i] }))} />
-      )}
+      <Timeline rejected={rejected} current={rejected ? 2 : track.step} steps={tlSteps} />
     </section>
   )
 
@@ -141,6 +267,11 @@ export default function TrackingScreen({ code }: { code: string }) {
     </section>
   )
 
+  const gpsInfo =
+    track.gpsDev !== undefined
+      ? { text: `GPS: ${track.gpsDev}m ${track.gpsDev < 150 ? 'Đạt' : 'Lệch'}`, ok: track.gpsDev < 150 }
+      : { text: 'Chưa có GPS hoàn thành', ok: false }
+
   const compare = (
     <section className="animate-rise rounded-card bg-card p-4 shadow-card md:p-6" style={{ animationDelay: '160ms' }}>
       <h2 className="mb-4 text-[16px] font-semibold">Trước và sau</h2>
@@ -150,7 +281,7 @@ export default function TrackingScreen({ code }: { code: string }) {
           beforeUrl={track.imageUrl}
           afterUrl={track.afterImageUrl}
           height={160}
-          gps={{ text: `GPS: ${track.gpsDev ?? 12}m Đạt`, ok: (track.gpsDev ?? 12) < 50 }}
+          gps={gpsInfo}
         />
       ) : (
         <div className="grid grid-cols-2 gap-3">
@@ -174,64 +305,99 @@ export default function TrackingScreen({ code }: { code: string }) {
     </section>
   )
 
-  const alreadyRated = track.rated !== undefined || track.status === 'CLOSED'
-  const submitFeedback = () => {
-    if (stars === 0) return
-    if (complaint) {
-      setStatus(track.code, 'REOPENED', {
-        rated: stars,
-        reason: comment.trim() || 'Công dân khiếu nại yêu cầu xử lý lại',
+  const submitFeedback = async () => {
+    if (stars === 0 || submitting) return
+    setSubmitting(true)
+    try {
+      await apiSubmitIncidentFeedback(track.code, {
+        action: complaint ? 'DISPUTE' : 'CONFIRM',
+        rating: stars,
+        comment:
+          comment.trim() ||
+          (complaint
+            ? 'Công dân khiếu nại yêu cầu xử lý lại'
+            : 'Công dân xác nhận hài lòng đóng phiếu'),
       })
-      setSent(true)
-      say('Đã gửi khiếu nại và mở lại phiếu')
-    } else {
-      setStatus(track.code, 'CLOSED', {
-        rated: stars,
-        note: comment.trim() || 'Công dân xác nhận hài lòng đóng phiếu',
-      })
-      setSent(true)
-      say('Đã gửi đánh giá và đóng phiếu')
+      const refreshed = await apiGetIncidentDetail(track.code)
+      setDetail(refreshed)
+      upsertBackendIncident(refreshed)
+      setSent(complaint ? 'dispute' : 'confirm')
+      say('success', complaint ? 'Đã gửi khiếu nại và mở lại phiếu' : 'Đã gửi đánh giá và đóng phiếu')
+    } catch (err) {
+      say('error', err instanceof Error ? err.message : 'Không thể gửi phản hồi lúc này.')
+    } finally {
+      setSubmitting(false)
     }
   }
+
+  const canShowRatingForm = track.status === 'CONFIRMED' && isOwner && !sent
+  const alreadyRated = track.rated !== undefined || track.status === 'CLOSED'
 
   const rating = (
     <section className="animate-rise rounded-card bg-card p-4 shadow-card md:p-6" style={{ animationDelay: '200ms' }}>
       <h2 className="mb-4 text-[16px] font-semibold">Đánh giá</h2>
-      {!resolved ? (
-        <div className="rounded-tile bg-surface"><EmptyState icon={Star} text="Mở sau khi khắc phục" /></div>
-      ) : sent || alreadyRated ? (
+      {sent || alreadyRated ? (
         <div className="animate-rise space-y-2 rounded-tile bg-surface p-4 text-center">
           <EmptyState
             icon={Check}
             tone="done"
-            text={complaint ? 'Đã gửi khiếu nại · Đã mở lại phiếu' : `Cảm ơn bạn · Đã đóng phiếu${track.rated || stars ? ` (${track.rated || stars}★)` : ''}`}
+            text={
+              sent === 'dispute'
+                ? 'Đã gửi khiếu nại · Đã mở lại phiếu'
+                : `Cảm ơn bạn · Đã đóng phiếu${track.rated || stars ? ` (${track.rated || stars}★)` : ''}`
+            }
           />
         </div>
-      ) : (
+      ) : canShowRatingForm ? (
         <>
           <div className="flex justify-center gap-2" onMouseLeave={() => setHoverStar(0)}>
             {[1, 2, 3, 4, 5].map((n) => {
               const on = n <= (hoverStar || stars)
               return (
-                <button key={n} aria-label={`${n} sao`} onMouseEnter={() => setHoverStar(n)} onClick={() => setStars(n)} className="transition active:scale-90 hover:-translate-y-1">
+                <button
+                  key={n}
+                  aria-label={`${n} sao`}
+                  onMouseEnter={() => setHoverStar(n)}
+                  onClick={() => setStars(n)}
+                  className="transition hover:-translate-y-1 active:scale-90"
+                >
                   <Star size={36} strokeWidth={1.75} className={cn('transition', on ? 'fill-ink text-ink' : 'text-low')} />
                 </button>
               )
             })}
           </div>
-          <div className={cn('grid transition-all duration-500 ease-out', complaint ? 'mt-4 grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
-            <div className="overflow-hidden">
-              <div className="space-y-3 rounded-card bg-surface p-3">
-                <div className="flex items-center gap-2 text-[14px] font-semibold"><IconChip icon={Construction} tone="urgent" size={32} />Khiếu nại làm lại</div>
-                <EvidenceUploadCard height={170} state={proof} imageUrl={track.afterImageUrl ?? track.imageUrl} onChoose={() => setProof('scanning')} onCapture={() => setProof('scanning')} />
-              </div>
+          {complaint && (
+            <div className="mt-4 rounded-tile bg-surface p-3 text-[12px] text-urgent">
+              Chọn từ 1–2 sao sẽ gửi yêu cầu mở lại phiếu để đội hiện trường xử lý bổ sung.
             </div>
-          </div>
+          )}
           <div className="mt-4 space-y-3">
-            <InputField kind="textarea" height={72} placeholder="Phản hồi của bạn" onChange={setComment} value={comment} />
-            <Button disabled={stars === 0} icon={Send} onClick={submitFeedback}>{complaint ? 'Gửi khiếu nại' : 'Gửi đánh giá'}</Button>
+            <InputField
+              kind="textarea"
+              height={72}
+              placeholder="Phản hồi của bạn"
+              onChange={setComment}
+              value={comment}
+              disabled={submitting}
+            />
+            <Button
+              disabled={stars === 0 || submitting}
+              loading={submitting}
+              icon={Send}
+              onClick={() => void submitFeedback()}
+            >
+              {complaint ? 'Gửi khiếu nại' : 'Gửi đánh giá'}
+            </Button>
           </div>
         </>
+      ) : track.status === 'CONFIRMED' ? (
+        <div className="rounded-tile bg-surface">
+          <EmptyState icon={Star} text="Chỉ người gửi phản ánh mới có thể đánh giá phiếu này" />
+        </div>
+      ) : (
+        <div className="rounded-tile bg-surface">
+          <EmptyState icon={Star} text={rejected ? 'Phiếu đã bị từ chối' : 'Mở sau khi IOC nghiệm thu'} />
+        </div>
       )}
     </section>
   )

@@ -49,6 +49,7 @@ def _make_mock_user(
         role=role,
         full_name=full_name,
         auth_provider="LOCAL",
+        is_on_shift=(role == "TECHNICIAN"),
     )
     return user
 
@@ -604,6 +605,7 @@ async def test_assign_incident_to_technician_success(client: httpx.AsyncClient, 
         email="tech@danang.gov.vn",
         full_name="Trần Văn Kỹ Thuật",
     )
+    technician.is_on_shift = True
     mock_session.seed(technician)
 
     department = Department(
@@ -677,7 +679,7 @@ async def test_assign_incident_invalid_role_fails(client: httpx.AsyncClient, moc
 
     response = await client.patch(f"/api/v1/incidents/{incident.id}/assign", json=payload)
     assert response.status_code == 400
-    assert "không thuộc danh sách vai trò hợp lệ" in response.json()["detail"]
+    assert "Chỉ có thể giao việc trực tiếp cho tài khoản có vai trò 'TECHNICIAN'" in response.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -782,6 +784,7 @@ async def test_status_transition_to_in_progress_success(client: httpx.AsyncClien
     app.dependency_overrides[get_current_user] = lambda: technician
 
     incident = _make_mock_incident(status="ASSIGNED")
+    incident.assigned_technician_id = technician.id
     mock_session.seed(technician, incident)
 
     payload_note = "Kỹ thuật viên đã tiếp cận hiện trường và bắt đầu xử lý"
@@ -811,6 +814,7 @@ async def test_status_transition_to_in_progress_invalid_source_status_fails(clie
     app.dependency_overrides[get_current_user] = lambda: technician
 
     incident = _make_mock_incident(status="SUBMITTED")
+    incident.assigned_technician_id = technician.id
     mock_session.seed(technician, incident)
 
     response = await client.patch(
@@ -829,6 +833,7 @@ async def test_status_transition_to_resolved_without_proof_fails(client: httpx.A
     app.dependency_overrides[get_current_user] = lambda: technician
 
     incident = _make_mock_incident(status="IN_PROGRESS")
+    incident.assigned_technician_id = technician.id
     mock_session.seed(technician, incident)
 
     response = await client.patch(
@@ -837,7 +842,7 @@ async def test_status_transition_to_resolved_without_proof_fails(client: httpx.A
     )
 
     assert response.status_code == 400
-    assert "Bắt buộc phải tải lên hình ảnh minh chứng sau sửa chữa (AFTER_PROOF)" in response.json()["detail"]
+    assert "AFTER_PROOF" in response.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -847,6 +852,7 @@ async def test_status_transition_to_resolved_with_proof_success(client: httpx.As
     app.dependency_overrides[get_current_user] = lambda: technician
 
     incident = _make_mock_incident(status="IN_PROGRESS")
+    incident.assigned_technician_id = technician.id
     mock_session.seed(technician, incident)
 
     img_bytes = _create_synthetic_image_bytes()
@@ -1004,6 +1010,7 @@ async def test_status_transition_reopen_from_resolved_resets_resolved_at(client:
     app.dependency_overrides[get_current_user] = lambda: dispatcher
 
     incident = _make_mock_incident(status="RESOLVED")
+    incident.assigned_technician_id = technician.id
     incident.resolved_at = datetime.now(timezone.utc)
     mock_session.seed(dispatcher, technician, incident)
 
@@ -1475,6 +1482,7 @@ async def test_workflow_mutations_accept_ticket_code(client: httpx.AsyncClient, 
     """Ensure triage, assign, status, and feedback endpoints accept ticket_code in URL path."""
     dispatcher = _make_mock_user(role="DISPATCHER")
     technician = _make_mock_user(role="TECHNICIAN", email="tech_code@danang.gov.vn")
+    technician.is_on_shift = True
     citizen = _make_mock_user(role="CITIZEN", email="cit_code@danang.gov.vn")
 
     category = Category(
@@ -1566,15 +1574,15 @@ async def test_status_transition_to_rejected_only_from_early_states(
     dispatcher = _make_mock_user(role="DISPATCHER")
     app.dependency_overrides[get_current_user] = lambda: dispatcher
 
-    inc_in_prog = _make_mock_incident(status="IN_PROGRESS")
-    mock_session.seed(dispatcher, inc_in_prog)
+    inc_res = _make_mock_incident(status="RESOLVED")
+    mock_session.seed(dispatcher, inc_res)
 
     resp = await client.patch(
-        f"/api/v1/incidents/{inc_in_prog.id}/status",
-        data={"to_status": "REJECTED", "note": "Thử từ chối khi đang xử lý"},
+        f"/api/v1/incidents/{inc_res.id}/status",
+        data={"to_status": "REJECTED", "note": "Thử từ chối khi đã xử lý xong"},
     )
     assert resp.status_code == 400
-    assert "Chỉ có thể từ chối sự cố khi đang ở trạng thái 'SUBMITTED', 'TRIAGED' hoặc 'ASSIGNED'" in resp.json()["detail"]
+    assert "Chỉ có thể từ chối sự cố khi đang ở trạng thái 'SUBMITTED', 'TRIAGED', 'ASSIGNED' hoặc 'IN_PROGRESS'" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -1727,7 +1735,7 @@ for src in ALL_STATUSES:
     for role in ["DISPATCHER", "ADMIN", "ASSIGNED_TECHNICIAN", "OWNER_CITIZEN"]:
         if role in {"ASSIGNED_TECHNICIAN", "OWNER_CITIZEN"}:
             STATE_MACHINE_MATRIX_CASES.append(("ASSIGN", src, role, False, 403))
-        elif src in {"TRIAGED", "ASSIGNED", "REOPENED"}:
+        elif src in {"TRIAGED", "ASSIGNED", "IN_PROGRESS", "REOPENED"}:
             STATE_MACHINE_MATRIX_CASES.append(("ASSIGN", src, role, True, 200))
         else:
             STATE_MACHINE_MATRIX_CASES.append(("ASSIGN", src, role, False, 400))
@@ -1737,7 +1745,7 @@ for src in ALL_STATUSES:
     for role in ["DISPATCHER", "ADMIN", "ASSIGNED_TECHNICIAN", "OWNER_CITIZEN"]:
         if role in {"ASSIGNED_TECHNICIAN", "OWNER_CITIZEN"}:
             STATE_MACHINE_MATRIX_CASES.append(("STATUS_REJECTED", src, role, False, 403))
-        elif src in {"SUBMITTED", "TRIAGED", "ASSIGNED"}:
+        elif src in {"SUBMITTED", "TRIAGED", "ASSIGNED", "IN_PROGRESS"}:
             STATE_MACHINE_MATRIX_CASES.append(("STATUS_REJECTED", src, role, True, 200))
         else:
             STATE_MACHINE_MATRIX_CASES.append(("STATUS_REJECTED", src, role, False, 400))
@@ -1817,6 +1825,7 @@ async def test_state_machine_transition_matrix(
     dispatcher = _make_mock_user(role="DISPATCHER", email="disp_mat@danang.gov.vn")
     admin = _make_mock_user(role="ADMIN", email="admin_mat@danang.gov.vn")
     assigned_tech = _make_mock_user(role="TECHNICIAN", email="tech1_mat@danang.gov.vn")
+    assigned_tech.is_on_shift = True
     other_tech = _make_mock_user(role="TECHNICIAN", email="tech2_mat@danang.gov.vn")
     owner_citizen = _make_mock_user(role="CITIZEN", email="cit1_mat@danang.gov.vn")
     other_citizen = _make_mock_user(role="CITIZEN", email="cit2_mat@danang.gov.vn")
@@ -2317,6 +2326,7 @@ async def test_step7_is_priority_suggested_becomes_false_on_triage_or_assign(
     """Verify is_priority_suggested is True initially and becomes False when either /triage or /assign is called."""
     dispatcher = _make_mock_user(role="DISPATCHER", email="disp_s7@danang.gov.vn")
     technician = _make_mock_user(role="TECHNICIAN", email="tech_s7@danang.gov.vn")
+    technician.is_on_shift = True
     cat = Category(id=uuid4(), code="FLOODING", name="Ngập úng", default_sla_hours=12)
     dept = Department(id=uuid4(), code="CTN_DN", name="Cty Thoát nước", level="UTILITY_COMPANY")
 
@@ -2373,6 +2383,90 @@ async def test_step7_is_priority_suggested_becomes_false_on_triage_or_assign(
     )
     assert r_assign.status_code == 200
     assert r_assign.json()["is_priority_suggested"] is False
+
+
+@pytest.mark.asyncio
+async def test_assign_rejects_off_shift_technician_but_allows_department_queue(
+    client: httpx.AsyncClient, mock_session: MockWorkflowSession
+):
+    """Direct assignment to an off-shift technician fails with 400; department queue assignment succeeds with 200."""
+    dispatcher = _make_mock_user(role="DISPATCHER", email="disp_shift@danang.gov.vn")
+    off_shift_tech = _make_mock_user(
+        role="TECHNICIAN",
+        email="tech_off@danang.gov.vn",
+        full_name="Kỹ Thuật Viên Nghỉ Ca",
+    )
+    off_shift_tech.is_on_shift = False
+    dept = Department(id=uuid4(), code="CTN_DN", name="Cty Thoát nước", level="UTILITY_COMPANY")
+    off_shift_tech.department_id = dept.id
+
+    incident = _make_mock_incident(ticket_code="DN-202701-SHF1", status="TRIAGED")
+    mock_session.seed(dispatcher, off_shift_tech, dept, incident)
+    app.dependency_overrides[get_current_user] = lambda: dispatcher
+
+    # Direct assignment to off-shift technician -> 400
+    r_direct = await client.patch(
+        f"/api/v1/incidents/{incident.ticket_code}/assign",
+        json={
+            "assigned_department_id": str(dept.id),
+            "assigned_technician_id": str(off_shift_tech.id),
+        },
+    )
+    assert r_direct.status_code == 400
+    assert "đang nghỉ ca" in r_direct.json()["detail"]
+    assert incident.assigned_technician_id is None
+
+    # Department queue assignment (assigned_technician_id=None) -> 200
+    r_dept = await client.patch(
+        f"/api/v1/incidents/{incident.ticket_code}/assign",
+        json={
+            "assigned_department_id": str(dept.id),
+            "note": "Giao về hàng đợi đơn vị khi chưa có KTV nhận ca",
+        },
+    )
+    assert r_dept.status_code == 200
+    assert r_dept.json()["status"] == "ASSIGNED"
+    assert r_dept.json()["assigned_department_id"] == str(dept.id)
+    assert r_dept.json()["assigned_technician_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_off_shift_technician_cannot_start_or_resolve(
+    client: httpx.AsyncClient, mock_session: MockWorkflowSession
+):
+    """Off-shift technician gets 400 when attempting IN_PROGRESS or RESOLVED."""
+    dept = Department(id=uuid4(), code="CTN_DN", name="Cty Thoát nước", level="UTILITY_COMPANY")
+    off_tech = _make_mock_user(role="TECHNICIAN", email="tech_status_off@danang.gov.vn")
+    off_tech.department_id = dept.id
+    off_tech.is_on_shift = False
+
+    inc_assigned = _make_mock_incident(ticket_code="DN-202701-OFF1", status="ASSIGNED")
+    inc_assigned.assigned_department_id = dept.id
+    inc_assigned.assigned_technician_id = None
+
+    inc_prog = _make_mock_incident(ticket_code="DN-202701-OFF2", status="IN_PROGRESS")
+    inc_prog.assigned_department_id = dept.id
+    inc_prog.assigned_technician_id = off_tech.id
+
+    mock_session.seed(dept, off_tech, inc_assigned, inc_prog)
+    app.dependency_overrides[get_current_user] = lambda: off_tech
+
+    r_start = await client.patch(
+        f"/api/v1/incidents/{inc_assigned.ticket_code}/status",
+        data={"to_status": "IN_PROGRESS", "note": "Thử nhận khi nghỉ ca"},
+    )
+    assert r_start.status_code == 400
+    assert "nghỉ ca" in r_start.json()["detail"]
+    assert inc_assigned.status == "ASSIGNED"
+    assert inc_assigned.assigned_technician_id is None
+
+    r_resolve = await client.patch(
+        f"/api/v1/incidents/{inc_prog.ticket_code}/status",
+        data={"to_status": "RESOLVED", "note": "Thử nghiệm thu khi nghỉ ca"},
+    )
+    assert r_resolve.status_code == 400
+    assert "nghỉ ca" in r_resolve.json()["detail"]
+    assert inc_prog.status == "IN_PROGRESS"
 
 
 

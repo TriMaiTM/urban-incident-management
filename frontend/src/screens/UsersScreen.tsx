@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, FilterX, Lock, LockOpen, Plus, Search, X } from 'lucide-react'
 import { Avatar, Button, Dropdown, EmptyState, ErrorState, PillTab, Skeleton, cn, ic } from '../components/primitives'
 import { InputField } from '../components/data'
@@ -49,7 +49,7 @@ function Sheet({
   user: User | null
   departments: ApiDepartmentOut[]
   onClose: () => void
-  onSave: (u: User) => void
+  onSave: (u: User, initialPassword: string) => Promise<void>
 }) {
   const isNew = !user
   const unitOptions = useMemo(() => {
@@ -59,12 +59,13 @@ function Sheet({
 
   const [name, setName] = useState(user?.name ?? '')
   const [contact, setContact] = useState(user?.contact ?? '')
+  const [password, setPassword] = useState('')
   const [role, setRole] = useState<Role>(user?.role ?? 'CITIZEN')
   const [unit, setUnit] = useState(user?.unit && user.unit !== NO_UNIT ? user.unit : unitOptions[0])
   const [locked, setLocked] = useState(user?.locked ?? false)
   const [errs, setErrs] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
-  const [fail, setFail] = useState(false)
+  const [fail, setFail] = useState<string | null>(null)
 
   const save = async () => {
     const e: Record<string, string> = {}
@@ -75,30 +76,36 @@ function Sheet({
     ) {
       e.contact = 'Nhập SĐT 10 số hoặc email hợp lệ'
     }
+    if (isNew && password.length < 8) {
+      e.password = 'Mật khẩu khởi tạo tối thiểu 8 ký tự'
+    }
     if (role !== 'CITIZEN' && (!unit || unit === NO_UNIT)) {
       e.unit = 'Cán bộ cần thuộc một đơn vị'
     }
     setErrs(e)
-    setFail(false)
+    setFail(null)
     if (Object.keys(e).length) return
-    setBusy(true)
-    await new Promise((r) => setTimeout(r, 400))
-    setBusy(false)
-    if (new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state') === 'error') {
-      setFail(true)
-      return
-    }
     const matchedDept = departments.find((d) => d.name === unit)
-    onSave({
-      id: user?.id ?? Date.now(),
-      backendId: user?.backendId,
-      name: name.trim(),
-      contact: contact.trim(),
-      role,
-      unit: role === 'CITIZEN' ? NO_UNIT : unit,
-      departmentId: role === 'CITIZEN' ? null : matchedDept?.id ?? null,
-      locked,
-    })
+    setBusy(true)
+    try {
+      await onSave(
+        {
+          id: user?.id ?? 0,
+          backendId: user?.backendId,
+          name: name.trim(),
+          contact: contact.trim(),
+          role,
+          unit: role === 'CITIZEN' ? NO_UNIT : unit,
+          departmentId: role === 'CITIZEN' ? null : (matchedDept?.id ?? null),
+          locked,
+        },
+        password,
+      )
+    } catch (err) {
+      setFail(err instanceof Error ? err.message : 'Không lưu được người dùng, vui lòng thử lại.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -119,7 +126,7 @@ function Sheet({
         </div>
         {fail && (
           <div role="alert" className="rounded-tile bg-urgent/10 p-3 text-[14px] text-urgent">
-            Không lưu được, vui lòng thử lại.
+            {fail}
           </div>
         )}
         <InputField
@@ -138,6 +145,17 @@ function Sheet({
           error={errs.contact}
           onChange={setContact}
         />
+        {isNew && (
+          <InputField
+            kind="password"
+            label="Mật khẩu khởi tạo"
+            placeholder="Tối thiểu 8 ký tự"
+            value={password}
+            disabled={busy}
+            error={errs.password}
+            onChange={setPassword}
+          />
+        )}
         <div>
           <span className="mb-2 block text-[12px] text-muted">Vai trò</span>
           <div className="grid grid-cols-2 gap-2">
@@ -213,18 +231,17 @@ function Sheet({
 }
 
 export default function UsersScreen() {
-  const forced = new URLSearchParams((typeof window !== 'undefined' ? window.location.search : '')).get('state')
   const [users, setUsers] = useState<User[]>([])
   const [departments, setDepartments] = useState<ApiDepartmentOut[]>([])
   const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(forced === 'error-list')
+  const [failed, setFailed] = useState(false)
   const [filter, setFilter] = useState('Tất cả')
   const [q, setQ] = useState('')
   const [sheet, setSheet] = useState<null | 'new' | number>(null)
   const [toast, setToast] = useState<null | { kind: 'success' | 'error'; text: string }>(null)
   const timer = useRef<number | undefined>(undefined)
 
-  const loadFromBackend = async () => {
+  const loadFromBackend = useCallback(async () => {
     try {
       const [deptsRes, usersRes] = await Promise.all([
         apiListDepartments().catch(() => [] as ApiDepartmentOut[]),
@@ -251,16 +268,19 @@ export default function UsersScreen() {
         locked: u.is_locked ?? false,
       }))
       setUsers(mapped)
+      setFailed(false)
     } catch {
-      // Keep empty list if unauthorized
+      setFailed(true)
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
-    void loadFromBackend()
-  }, [])
+    queueMicrotask(() => {
+      void loadFromBackend()
+    })
+  }, [loadFromBackend])
 
   const list = useMemo(
     () =>
@@ -274,46 +294,33 @@ export default function UsersScreen() {
   )
   const editing = typeof sheet === 'number' ? users.find((u) => u.id === sheet) ?? null : null
 
-  const save = (u: User) => {
-    const showSavedToast = (kind: 'success' | 'error', text: string) => {
-      setToast({ kind, text })
-      window.clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => setToast(null), 2600)
-    }
+  const showSavedToast = (kind: 'success' | 'error', text: string) => {
+    setToast({ kind, text })
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setToast(null), 2600)
+  }
 
+  const save = async (u: User, initialPassword: string) => {
     if (editing?.backendId) {
-      apiUpdateUserByAdmin(editing.backendId, {
+      await apiUpdateUserByAdmin(editing.backendId, {
         full_name: u.name,
         role: u.role,
-        department_id: u.departmentId ?? undefined,
+        department_id: u.role === 'CITIZEN' ? null : (u.departmentId ?? null),
         is_locked: u.locked,
       })
-        .then(() => {
-          loadFromBackend()
-          showSavedToast('success', 'Đã lưu người dùng vào PostgreSQL')
-        })
-        .catch((err) => {
-          showSavedToast('error', err instanceof Error ? err.message : 'Không thể cập nhật người dùng')
-        })
     } else if (!editing) {
       const isEmail = u.contact.includes('@')
-      apiCreateUserByAdmin({
+      await apiCreateUserByAdmin({
         full_name: u.name,
         email: isEmail ? u.contact : undefined,
         phone: !isEmail ? u.contact.replace(/\s/g, '') : undefined,
-        password: 'Password123@',
+        password: initialPassword,
         role: u.role,
-        department_id: u.departmentId ?? undefined,
+        department_id: u.role === 'CITIZEN' ? undefined : (u.departmentId ?? undefined),
       })
-        .then(() => {
-          loadFromBackend()
-          showSavedToast('success', 'Đã lưu người dùng vào PostgreSQL')
-        })
-        .catch((err) => {
-          showSavedToast('error', err instanceof Error ? err.message : 'Không thể tạo người dùng')
-        })
     }
-    setUsers((l) => (l.some((x) => x.id === u.id) ? l.map((x) => (x.id === u.id ? u : x)) : [u, ...l]))
+    await loadFromBackend()
+    showSavedToast('success', 'Đã lưu người dùng vào PostgreSQL')
     setSheet(null)
   }
 
@@ -409,7 +416,7 @@ export default function UsersScreen() {
           {!loading && failed && (
             <div className="py-8 text-center">
               <ErrorState text="Không tải được danh sách" />
-              <Button variant="subtle" onClick={() => setFailed(false)}>
+              <Button variant="subtle" onClick={() => { setLoading(true); void loadFromBackend() }}>
                 Thử lại
               </Button>
             </div>

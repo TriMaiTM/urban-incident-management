@@ -69,6 +69,7 @@ from app.schemas.incident import (
 from app.services.ai_classifier import classify_incident_image
 from app.services.anonymizer import anonymize_image, blur_normalized_boxes
 from app.services.trust_verifier import (
+    _haversine_meters,
     compute_image_sha256,
     evaluate_incident_trust,
     extract_exif_metadata,
@@ -137,12 +138,27 @@ def _enforce_analyze_image_rate_limit(request: Request, current_user: User | Non
     _ANALYZE_IMAGE_BUCKETS[key] = history
 
 
-def calculate_sla_due_at(priority: str | None, base_time: datetime | None = None) -> datetime:
-    """Compute SLA deadline from base_time (created_at or reopen time) based on priority."""
+def calculate_sla_due_at(
+    priority: str | None,
+    base_time: datetime | None = None,
+    category_sla_hours: int | None = None,
+) -> datetime:
+    """Compute SLA deadline from base_time using priority and optional Category.default_sla_hours."""
     anchor = base_time if base_time is not None else datetime.now(timezone.utc)
     if anchor.tzinfo is None:
         anchor = anchor.replace(tzinfo=timezone.utc)
-    hours = SLA_HOURS_BY_PRIORITY.get((priority or "NORMAL").upper(), 24)
+    prio = (priority or "NORMAL").upper()
+    if isinstance(category_sla_hours, int) and category_sla_hours > 0:
+        if prio == "EMERGENCY":
+            hours = min(4, category_sla_hours)
+        elif prio == "HIGH":
+            hours = min(12, category_sla_hours)
+        elif prio == "LOW":
+            hours = max(48, category_sla_hours)
+        else:
+            hours = category_sla_hours
+    else:
+        hours = SLA_HOURS_BY_PRIORITY.get(prio, 24)
     return anchor + timedelta(hours=hours)
 
 
@@ -184,10 +200,21 @@ def _apply_incident_out_privacy(
     incident_citizen_id: UUID | None,
     current_user: User | None,
 ) -> IncidentOut:
-    """Enforce rejection_reason visibility on summary IncidentOut."""
+    """Enforce rejection_reason and citizen_id visibility on summary IncidentOut."""
     if not _can_view_rejection_reason(incident_citizen_id, current_user):
         item.rejection_reason = None
+        item.citizen_id = None
     return item
+
+
+_SENSITIVE_AI_RAW_KEYS = {
+    "exif_meta",
+    "image_sha256",
+    "duplicate_image_ticket",
+    "privacy_boxes",
+    "authenticity_note",
+    "after_proof_verification",
+}
 
 
 def _apply_incident_detail_privacy(
@@ -195,12 +222,25 @@ def _apply_incident_detail_privacy(
     current_user: User | None,
     mask_contact_and_media: bool = True,
 ) -> IncidentDetailOut:
-    """Enforce PII masking, rejection_reason RBAC, and technician name abbreviation."""
+    """Enforce Decree 13 PII masking, sensitive AI/EXIF stripping, rejection_reason RBAC, and technician name abbreviation."""
     is_privileged = current_user is not None and current_user.role in {"ADMIN", "DISPATCHER"}
+    is_owner = (
+        current_user is not None
+        and detail_out.citizen_id is not None
+        and current_user.id == detail_out.citizen_id
+    )
     if mask_contact_and_media and not is_privileged:
-        if detail_out.citizen_contact:
+        if detail_out.citizen_contact and not is_owner:
+            detail_out.citizen_contact = None
+        elif detail_out.citizen_contact and is_owner:
             detail_out.citizen_contact = mask_citizen_contact(detail_out.citizen_contact)
         detail_out.media = [m for m in detail_out.media if m.media_type != "BEFORE_ORIGINAL"]
+        if isinstance(detail_out.ai_classification_raw, dict):
+            detail_out.ai_classification_raw = {
+                k: v
+                for k, v in detail_out.ai_classification_raw.items()
+                if k not in _SENSITIVE_AI_RAW_KEYS
+            }
 
     if not _can_view_rejection_reason(detail_out.citizen_id, current_user):
         detail_out.rejection_reason = None
@@ -296,7 +336,22 @@ async def process_incident_ai_triage(
         department_map = {d.code: d for d in departments}
         allowed_dept_codes = list(department_map.keys())
 
-        # 2. Enforce Decree 13 blurring into a temporary file BEFORE calling DeepSeek Vision
+        # Pre-check status before invoking external Vision AI to avoid wasted quota on cancelled/triaged tickets
+        pre_inc = (
+            await session.execute(select(Incident).where(Incident.id == incident_id))
+        ).scalar_one_or_none()
+        if not pre_inc:
+            logger.warning("Incident %s not found for AI background triage", incident_id)
+            return
+        if pre_inc.status != "SUBMITTED":
+            logger.info(
+                "Skipping AI background triage for incident %s (status already %s)",
+                incident_id,
+                pre_inc.status,
+            )
+            return
+
+        # 2. Enforce Decree 13 blurring into a temporary file BEFORE calling Vision AI
         temp_dir = Path(tempfile.mkdtemp(prefix="ai_triage_"))
         temp_anon_path = temp_dir / f"{incident_id.hex}_triage_anon.jpg"
         try:
@@ -316,12 +371,19 @@ async def process_incident_ai_triage(
             temp_anon_path.unlink(missing_ok=True)
             shutil.rmtree(temp_dir, ignore_errors=True)
 
-        # 3. Load incident
+        # 3. Load incident and guard against race conditions (only auto-triage SUBMITTED tickets)
         inc_stmt = select(Incident).where(Incident.id == incident_id)
         inc_res = await session.execute(inc_stmt)
         incident = inc_res.scalar_one_or_none()
         if not incident:
             logger.warning("Incident %s not found for AI background triage", incident_id)
+            return
+        if incident.status != "SUBMITTED":
+            logger.info(
+                "Skipping AI background triage for incident %s (status already changed to %s)",
+                incident_id,
+                incident.status,
+            )
             return
 
         # 4. Map category, department, priority suggestion, and SLA
@@ -340,7 +402,7 @@ async def process_incident_ai_triage(
 
         if incident.category_id is None and matched_cat is not None:
             incident.category_id = matched_cat.id
-        if isinstance(citizen_prio, str) and citizen_prio in SLA_HOURS_BY_PRIORITY:
+        if isinstance(citizen_prio, str) and citizen_prio in SLA_HOURS_BY_PRIORITY and citizen_prio != "EMERGENCY":
             incident.priority = citizen_prio
         else:
             incident.priority = ai_res["priority"]
@@ -366,9 +428,11 @@ async def process_incident_ai_triage(
         )
         incident.ai_classification_raw = merged_raw
         incident.ai_confidence = ai_res["confidence"]
+        cat_sla = getattr(matched_cat, "default_sla_hours", None) if matched_cat is not None else None
         incident.sla_due_at = calculate_sla_due_at(
             incident.priority,
             getattr(incident, "created_at", None) or datetime.now(timezone.utc),
+            category_sla_hours=cat_sla if isinstance(cat_sla, int) else None,
         )
 
         old_status = incident.status
@@ -648,12 +712,13 @@ async def create_incident(
         logger.exception("Anonymization failed for image %s: %s", orig_path, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Không thể xử lý hình ảnh tải lên: {exc}",
+            detail="Không thể xử lý hình ảnh tải lên. Vui lòng kiểm tra định dạng ảnh hợp lệ.",
         )
 
-    # 3. Kiểm tra priority và category_code đề xuất (nếu người dân xác nhận)
+    # 3. Kiểm tra priority và category_code đề xuất (không cho công dân tự ép EMERGENCY)
     chosen_priority = "NORMAL"
     clean_priority: str | None = None
+    is_staff_submitter = current_user is not None and current_user.role in {"ADMIN", "DISPATCHER"}
     if priority and priority.strip():
         clean_priority = priority.strip().upper()
         if clean_priority not in SLA_HOURS_BY_PRIORITY:
@@ -661,7 +726,12 @@ async def create_incident(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Mức độ ưu tiên '{priority}' không hợp lệ. Phải thuộc {set(SLA_HOURS_BY_PRIORITY.keys())}.",
             )
-        chosen_priority = clean_priority
+        if clean_priority == "EMERGENCY" and not is_staff_submitter:
+            # Citizens can suggest up to HIGH; EMERGENCY is assigned by AI Vision or IOC Dispatcher
+            chosen_priority = "HIGH"
+            clean_priority = "HIGH"
+        else:
+            chosen_priority = clean_priority
 
     clean_category_code: str | None = None
     matched_category: Category | None = None
@@ -669,6 +739,11 @@ async def create_incident(
         clean_category_code = category_code.strip().upper()
         cat_res = await db.execute(select(Category).where(Category.code == clean_category_code).limit(1))
         matched_category = cat_res.scalar_one_or_none()
+        if matched_category is not None and getattr(matched_category, "is_active", True) is False:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Danh mục sự cố '{clean_category_code}' hiện đang tạm ngưng tiếp nhận.",
+            )
 
     # 4. Sinh ticket_code độc nhất: DN-YYYYMM-XXXX
     ticket_code = generate_ticket_code()
@@ -794,7 +869,8 @@ async def create_incident(
         description,
     )
 
-    return IncidentDetailOut.model_validate(loaded_incident)
+    detail_out = IncidentDetailOut.model_validate(loaded_incident)
+    return _apply_incident_detail_privacy(detail_out, current_user, mask_contact_and_media=True)
 
 
 @router.get(
@@ -894,6 +970,11 @@ async def vote_duplicate(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Không tìm thấy sự cố với ID/mã phiếu '{id_or_code}'.",
+        )
+    if incident.status in {"CLOSED", "REJECTED", "CONFIRMED", "RESOLVED"} or getattr(incident, "is_duplicate_of_id", None) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể xác nhận trùng lặp cho sự cố đã hoàn tất, đã từ chối hoặc đã được gộp.",
         )
 
     incident.duplicate_count += 1
@@ -1029,6 +1110,11 @@ async def triage_incident(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Không tìm thấy danh mục sự cố với ID '{payload.category_id}'.",
         )
+    if getattr(category, "is_active", True) is False:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Danh mục sự cố '{category.name}' hiện đang tạm ngưng.",
+        )
 
     department = await db.get(Department, payload.assigned_department_id)
     if not department:
@@ -1046,7 +1132,12 @@ async def triage_incident(
 
     now = datetime.now(timezone.utc)
     base_created = getattr(incident, "created_at", None) or now
-    incident.sla_due_at = calculate_sla_due_at(payload.priority, base_created)
+    cat_sla = getattr(category, "default_sla_hours", None)
+    incident.sla_due_at = calculate_sla_due_at(
+        payload.priority,
+        base_created,
+        category_sla_hours=cat_sla if isinstance(cat_sla, int) else None,
+    )
 
     old_status = incident.status
     incident.category_id = payload.category_id
@@ -1109,7 +1200,8 @@ async def triage_incident(
     if loaded_incident.history is not None and history not in loaded_incident.history:
         loaded_incident.history.append(history)
 
-    return IncidentDetailOut.model_validate(loaded_incident)
+    detail_out = IncidentDetailOut.model_validate(loaded_incident)
+    return _apply_incident_detail_privacy(detail_out, current_user, mask_contact_and_media=True)
 
 
 @router.patch(
@@ -1144,10 +1236,10 @@ async def assign_incident(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Không thể phân công sự cố đã kết thúc (trạng thái hiện tại: '{incident.status}').",
         )
-    if incident.status not in {"TRIAGED", "ASSIGNED", "REOPENED"}:
+    if incident.status not in {"TRIAGED", "ASSIGNED", "IN_PROGRESS", "REOPENED"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Chỉ có thể phân công khi sự cố đang ở trạng thái 'TRIAGED', 'ASSIGNED' hoặc 'REOPENED' (trạng thái hiện tại: '{incident.status}').",
+            detail=f"Chỉ có thể phân công khi sự cố đang ở trạng thái 'TRIAGED', 'ASSIGNED', 'IN_PROGRESS' hoặc 'REOPENED' (trạng thái hiện tại: '{incident.status}').",
         )
 
     if payload.assigned_department_id is None and payload.assigned_technician_id is None:
@@ -1175,11 +1267,20 @@ async def assign_incident(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Không tìm thấy cán bộ kỹ thuật với ID '{payload.assigned_technician_id}'.",
             )
-        allowed_roles = {"TECHNICIAN", "DISPATCHER", "ADMIN"}
-        if assigned_tech.role not in allowed_roles:
+        if getattr(assigned_tech, "is_locked", False):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Người dùng có vai trò '{assigned_tech.role}', không thuộc danh sách vai trò hợp lệ để tiếp nhận xử lý {allowed_roles}.",
+                detail="Không thể giao việc cho tài khoản kỹ thuật viên đang bị khóa.",
+            )
+        if assigned_tech.role != "TECHNICIAN":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Chỉ có thể giao việc trực tiếp cho tài khoản có vai trò 'TECHNICIAN' (hiện tại: '{assigned_tech.role}').",
+            )
+        if not bool(getattr(assigned_tech, "is_on_shift", False)):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Kỹ thuật viên này đang nghỉ ca. Vui lòng chọn kỹ thuật viên đang trực hoặc giao về hàng đợi đơn vị.",
             )
         incident.assigned_technician_id = payload.assigned_technician_id
         incident.assigned_technician = assigned_tech
@@ -1239,7 +1340,8 @@ async def assign_incident(
     if loaded_incident.history is not None and history not in loaded_incident.history:
         loaded_incident.history.append(history)
 
-    return IncidentDetailOut.model_validate(loaded_incident)
+    detail_out = IncidentDetailOut.model_validate(loaded_incident)
+    return _apply_incident_detail_privacy(detail_out, current_user, mask_contact_and_media=True)
 
 
 @router.patch(
@@ -1280,8 +1382,8 @@ async def update_incident_status(
             detail=f"Không tìm thấy sự cố với ID/mã phiếu '{id_or_code}'.",
         )
 
-    allowed_statuses = {"IN_PROGRESS", "RESOLVED", "CONFIRMED", "REOPENED", "REJECTED", "CLOSED"}
-    clean_to_status = to_status.strip()
+    allowed_statuses = {"TRIAGED", "IN_PROGRESS", "RESOLVED", "CONFIRMED", "REOPENED", "REJECTED", "CLOSED"}
+    clean_to_status = to_status.strip().upper()
     if clean_to_status not in allowed_statuses:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1301,12 +1403,35 @@ async def update_incident_status(
         )
         is_same_dept_unassigned = (
             incident.assigned_technician_id is None
+            and incident.assigned_department_id is not None
             and incident.assigned_department_id == current_user.department_id
         )
         if not (is_assigned_tech or is_same_dept_unassigned):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Chỉ kỹ thuật viên được giao hoặc thuộc cùng đơn vị phụ trách (khi chưa giao đích danh) mới có quyền xử lý sự cố này.",
+            )
+    elif clean_to_status == "TRIAGED":
+        # Allow assigned/same-dept Technician (or IOC/Admin) to return misassigned ticket back to IOC queue
+        if current_user.role == "TECHNICIAN":
+            is_assigned_tech = (
+                incident.assigned_technician_id is not None
+                and incident.assigned_technician_id == current_user.id
+            )
+            is_same_dept_unassigned = (
+                incident.assigned_technician_id is None
+                and incident.assigned_department_id is not None
+                and incident.assigned_department_id == current_user.department_id
+            )
+            if not (is_assigned_tech or is_same_dept_unassigned):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Chỉ kỹ thuật viên được giao mới có quyền chuyển trả sự cố này về trung tâm IOC.",
+                )
+        elif current_user.role not in {"ADMIN", "DISPATCHER"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bạn không có quyền chuyển trả sự cố về hàng đợi điều phối IOC.",
             )
     else:
         if current_user.role not in {"ADMIN", "DISPATCHER"}:
@@ -1324,11 +1449,30 @@ async def update_incident_status(
 
     now = datetime.now(timezone.utc)
 
-    if clean_to_status == "IN_PROGRESS":
+    if clean_to_status == "TRIAGED":
+        if incident.status not in {"ASSIGNED", "IN_PROGRESS", "REOPENED"}:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Chỉ có thể chuyển trả về IOC khi sự cố đang ở 'ASSIGNED', 'IN_PROGRESS' hoặc 'REOPENED' (hiện tại: '{incident.status}').",
+            )
+        if not note or not note.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bắt buộc phải nhập lý do khi chuyển trả sự cố về trung tâm IOC (ví dụ: sai chuyên môn).",
+            )
+        incident.assigned_technician_id = None
+        incident.assigned_technician = None
+
+    elif clean_to_status == "IN_PROGRESS":
         if incident.status not in {"ASSIGNED", "REOPENED"}:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Chỉ có thể chuyển sang 'IN_PROGRESS' khi sự cố đang ở trạng thái 'ASSIGNED' hoặc 'REOPENED' (trạng thái hiện tại: '{incident.status}').",
+            )
+        if not bool(getattr(current_user, "is_on_shift", False)):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bạn đang ở trạng thái nghỉ ca. Vui lòng bật ca trực (Trực ban) trước khi nhận hoặc hoàn thành xử lý sự cố.",
             )
         if incident.assigned_technician_id is None:
             incident.assigned_technician_id = current_user.id
@@ -1340,16 +1484,36 @@ async def update_incident_status(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Chỉ có thể chuyển sang 'RESOLVED' khi sự cố đang ở trạng thái 'IN_PROGRESS' (trạng thái hiện tại: '{incident.status}').",
             )
+        if not bool(getattr(current_user, "is_on_shift", False)):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bạn đang ở trạng thái nghỉ ca. Vui lòng bật ca trực (Trực ban) trước khi nhận hoặc hoàn thành xử lý sự cố.",
+            )
 
-        has_existing_proof = any(
-            getattr(m, "media_type", None) == "AFTER_PROOF" for m in (incident.media or [])
-        )
+        # Require a NEW AFTER_PROOF if the ticket was ever REOPENED
+        reopen_times = [
+            h.created_at
+            for h in (incident.history or [])
+            if getattr(h, "to_status", None) == "REOPENED" and getattr(h, "created_at", None) is not None
+        ]
+        latest_reopen_at = max(reopen_times) if reopen_times else None
+        if latest_reopen_at is not None:
+            has_existing_proof = any(
+                getattr(m, "media_type", None) == "AFTER_PROOF"
+                and getattr(m, "created_at", None) is not None
+                and m.created_at >= latest_reopen_at
+                for m in (incident.media or [])
+            )
+        else:
+            has_existing_proof = any(
+                getattr(m, "media_type", None) == "AFTER_PROOF" for m in (incident.media or [])
+            )
         has_new_proof = proof_image is not None and bool(proof_image.filename)
 
         if not has_existing_proof and not has_new_proof:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Bắt buộc phải tải lên hình ảnh minh chứng sau sửa chữa (AFTER_PROOF) để chuyển sang trạng thái RESOLVED.",
+                detail="Bắt buộc phải tải lên hình ảnh minh chứng mới sau sửa chữa (AFTER_PROOF) để chuyển sang trạng thái RESOLVED.",
             )
 
         if has_new_proof:
@@ -1367,9 +1531,60 @@ async def update_incident_status(
                     detail=f"Dung lượng tệp vượt quá giới hạn cho phép ({settings.MAX_UPLOAD_SIZE_MB}MB).",
                 )
 
-            raw_filename = Path(proof_image.filename or "proof.jpg").name
-            clean_filename = "".join(c for c in raw_filename if c.isalnum() or c in "._-") or "proof.jpg"
-            saved_filename = f"{incident.id.hex}_proof_{clean_filename}"
+            # Anti-fraud: reject reusing original BEFORE image or any prior AFTER_PROOF hash
+            proof_sha256 = compute_image_sha256(proof_content)
+            raw_ai = dict(incident.ai_classification_raw) if isinstance(incident.ai_classification_raw, dict) else {}
+            orig_sha256 = raw_ai.get("image_sha256")
+            if isinstance(orig_sha256, str) and orig_sha256 and proof_sha256 == orig_sha256:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Ảnh minh chứng sau khắc phục không được trùng với ảnh hiện trường trước xử lý.",
+                )
+            prev_proof_meta = raw_ai.get("after_proof_verification")
+            prior_proof_hashes: list[str] = []
+            if isinstance(prev_proof_meta, dict):
+                old_hashes = prev_proof_meta.get("prior_proof_hashes")
+                if isinstance(old_hashes, list):
+                    prior_proof_hashes = [str(h) for h in old_hashes if isinstance(h, str)]
+                last_h = prev_proof_meta.get("image_sha256")
+                if isinstance(last_h, str) and last_h and last_h not in prior_proof_hashes:
+                    prior_proof_hashes.append(last_h)
+            if latest_reopen_at is not None and proof_sha256 in prior_proof_hashes:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Ảnh minh chứng mới không được trùng với ảnh đã bị từ chối ở lần nghiệm thu trước.",
+                )
+
+            # Extract EXIF & compute GPS distance vs incident location for IOC Verification
+            inc_coords = _extract_lat_lon(incident.location)
+            proof_exif = extract_exif_metadata(
+                proof_content,
+                reported_lat=inc_coords[0] if inc_coords else None,
+                reported_lon=inc_coords[1] if inc_coords else None,
+                now=now,
+            )
+            gps_dist_m: int | None = None
+            if inc_coords and proof_latitude is not None and proof_longitude is not None:
+                gps_dist_m = _haversine_meters(proof_latitude, proof_longitude, inc_coords[0], inc_coords[1])
+            proof_flags: list[str] = []
+            if gps_dist_m is not None and gps_dist_m > 150:
+                proof_flags.append(f"GPS kỹ thuật viên lệch {gps_dist_m}m so với tọa độ sự cố")
+            if proof_exif["exif_gps_distance_m"] is not None and proof_exif["exif_gps_distance_m"] > 200:
+                proof_flags.append(f"GPS EXIF ảnh sau xử lý lệch {proof_exif['exif_gps_distance_m']}m")
+            if proof_exif["image_age_hours"] is not None and proof_exif["image_age_hours"] > 24:
+                proof_flags.append(f"Ảnh sau xử lý chụp cách đây {int(round(proof_exif['image_age_hours']))} giờ")
+            prior_proof_hashes.append(proof_sha256)
+            raw_ai["after_proof_verification"] = {
+                "image_sha256": proof_sha256,
+                "prior_proof_hashes": prior_proof_hashes,
+                "gps_distance_m": gps_dist_m,
+                "exif_gps_distance_m": proof_exif["exif_gps_distance_m"],
+                "image_age_hours": proof_exif["image_age_hours"],
+                "flags": proof_flags,
+            }
+            incident.ai_classification_raw = raw_ai
+
+            saved_filename = f"{incident.id.hex}_proof_{uuid4().hex[:8]}.jpg"
 
             private_dir, public_dir = _get_upload_dirs()
             temp_input_path = private_dir / f"tmp_{saved_filename}"
@@ -1385,7 +1600,7 @@ async def update_incident_status(
                 logger.exception("Anonymization failed for proof image %s: %s", temp_input_path, exc)
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Không thể xử lý hình ảnh minh chứng: {exc}",
+                    detail="Không thể xử lý hình ảnh minh chứng. Vui lòng kiểm tra định dạng ảnh hợp lệ.",
                 )
             finally:
                 temp_input_path.unlink(missing_ok=True)
@@ -1436,10 +1651,10 @@ async def update_incident_status(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Chỉ Điều phối viên (DISPATCHER) hoặc Quản trị viên (ADMIN) mới có quyền từ chối sự cố.",
             )
-        if incident.status not in {"SUBMITTED", "TRIAGED", "ASSIGNED"}:
+        if incident.status not in {"SUBMITTED", "TRIAGED", "ASSIGNED", "IN_PROGRESS"}:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Chỉ có thể từ chối sự cố khi đang ở trạng thái 'SUBMITTED', 'TRIAGED' hoặc 'ASSIGNED' (trạng thái hiện tại: '{incident.status}').",
+                detail=f"Chỉ có thể từ chối sự cố khi đang ở trạng thái 'SUBMITTED', 'TRIAGED', 'ASSIGNED' hoặc 'IN_PROGRESS' (trạng thái hiện tại: '{incident.status}').",
             )
         if not note or not note.strip():
             raise HTTPException(
@@ -1647,6 +1862,7 @@ async def list_incidents(
     priority: list[str] | None = Query(None, description="Lọc theo một hoặc nhiều mức độ ưu tiên"),
     q: str | None = Query(None, description="Từ khóa tìm kiếm theo mã phiếu, tên đường hoặc tiêu đề"),
     assigned_technician_id: UUID | None = Query(None, description="Lọc theo ID kỹ thuật viên phụ trách"),
+    assigned_department_id: UUID | None = Query(None, description="Lọc theo ID đơn vị phụ trách"),
     mine: bool = Query(False, description="Chỉ lấy các phiếu phản ánh của công dân đang đăng nhập"),
     district: str | None = Query(None, description="Lọc theo quận/huyện"),
     category_code: str | None = Query(None, description="Lọc theo mã danh mục sự cố"),
@@ -1700,6 +1916,8 @@ async def list_incidents(
             stmt = stmt.where(Incident.district == district)
         if assigned_technician_id is not None:
             stmt = stmt.where(Incident.assigned_technician_id == assigned_technician_id)
+        if assigned_department_id is not None:
+            stmt = stmt.where(Incident.assigned_department_id == assigned_department_id)
         if mine and current_user is not None:
             stmt = stmt.where(Incident.citizen_id == current_user.id)
         if clean_q:
@@ -2083,20 +2301,27 @@ async def get_incident_trust(
     total_reports = 0
     verified_reports = 0
     rejected_reports = 0
-    verified_statuses = {"TRIAGED", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "CONFIRMED", "CLOSED"}
+    verified_statuses = {"ASSIGNED", "IN_PROGRESS", "RESOLVED", "CONFIRMED", "CLOSED"}
 
-    if incident.citizen_id is not None or (incident.citizen_contact and incident.citizen_contact.strip()):
-        filters = []
-        if incident.citizen_id is not None:
-            filters.append(Incident.citizen_id == incident.citizen_id)
-        if incident.citizen_contact and incident.citizen_contact.strip():
-            filters.append(Incident.citizen_contact == incident.citizen_contact.strip())
-
-        hist_stmt = select(Incident.status).where(Incident.id != incident.id, or_(*filters))
-        statuses = list((await db.execute(hist_stmt)).scalars().all())
-        total_reports = len(statuses)
-        verified_reports = sum(1 for st in statuses if st in verified_statuses)
-        rejected_reports = sum(1 for st in statuses if st == "REJECTED")
+    if incident.citizen_id is not None:
+        hist_stmt = (
+            select(Incident)
+            .options(selectinload(Incident.history))
+            .where(Incident.id != incident.id, Incident.citizen_id == incident.citizen_id)
+        )
+        past_incidents = list((await db.execute(hist_stmt)).scalars().all())
+        total_reports = len(past_incidents)
+        verified_reports = sum(1 for pi in past_incidents if pi.status in verified_statuses)
+        rejected_reports = sum(
+            1
+            for pi in past_incidents
+            if pi.status == "REJECTED"
+            and not any(
+                getattr(h, "to_status", None) == "REJECTED"
+                and getattr(h, "actor_id", None) == incident.citizen_id
+                for h in (getattr(pi, "history", None) or [])
+            )
+        )
 
     raw_ai = incident.ai_classification_raw if isinstance(incident.ai_classification_raw, dict) else {}
     exif_meta = raw_ai.get("exif_meta") if isinstance(raw_ai.get("exif_meta"), dict) else None
@@ -2190,19 +2415,20 @@ async def cancel_incident(
             detail="Bạn chỉ có thể hủy phản ánh do chính mình gửi.",
         )
 
-    if incident.status != "SUBMITTED":
+    if incident.status not in {"SUBMITTED", "TRIAGED"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Chỉ có thể hủy phản ánh khi đang ở trạng thái Mới tiếp nhận.",
+            detail="Chỉ có thể hủy phản ánh khi đang ở trạng thái Mới tiếp nhận hoặc Chờ điều phối.",
         )
 
+    old_cancel_status = incident.status
     incident.status = "REJECTED"
     db.add(incident)
     db.add(
         IncidentHistory(
             incident_id=incident.id,
             actor_id=current_user.id,
-            from_status="SUBMITTED",
+            from_status=old_cancel_status,
             to_status="REJECTED",
             note="Công dân tự hủy phản ánh",
         )

@@ -197,7 +197,7 @@ async def seed_demo(clean_incidents: bool = True) -> dict[str, str]:
         for role_key, email in [
             ("ADMIN", "admin@danang.gov.vn"),
             ("DISPATCHER", "dispatcher@danang.gov.vn"),
-            ("TECHNICIAN", "technician@danang.gov.vn"),
+            ("TECHNICIAN", "tech.thoatnuoc@danang.gov.vn"),
             ("CITIZEN", "citizen@danang.gov.vn"),
         ]:
             resp = await client.post(

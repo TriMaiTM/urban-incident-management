@@ -435,6 +435,9 @@ export interface FieldUnitMarkerItem {
   selected?: boolean
   highlighted?: boolean
   dimmed?: boolean
+  categoryLabel?: string
+  crewLabel?: string
+  activeIncidents?: number
 }
 
 export interface GoongBentoMapProps {
@@ -1294,28 +1297,86 @@ export default function GoongBentoMap({
 
     // 3. Field units markers (for FieldUnitsScreen /dispatcher/field-units)
     if (fieldUnits && fieldUnits.length > 0) {
-      const statusColor: Record<FieldUnitMarkerItem['status'], string> = {
+      const statusDotColor: Record<FieldUnitMarkerItem['status'], string> = {
         idle: '#16a34a',
         moving: '#f97316',
-        working: '#111111',
+        working: '#e5251b',
+      }
+      const statusText: Record<FieldUnitMarkerItem['status'], string> = {
+        idle: 'Rảnh',
+        moving: 'Di chuyển',
+        working: 'Thi công',
       }
       for (const u of fieldUnits) {
         const wrap = document.createElement('button')
         wrap.type = 'button'
         wrap.setAttribute('aria-label', u.name)
         wrap.style.opacity = u.dimmed ? '0.45' : '1'
-        wrap.className = 'group relative flex items-center justify-center cursor-pointer transition-transform hover:scale-110'
+        wrap.style.zIndex = u.highlighted ? '30' : u.selected ? '20' : '10'
+        // Never apply CSS transform on the MapLibre marker root element;
+        // MapLibre positions it via inline `transform: translate(...)`.
+        wrap.className = 'group relative flex items-center justify-center cursor-pointer'
+
         const badge = document.createElement('span')
-        badge.style.backgroundColor = statusColor[u.status]
+        badge.style.backgroundColor = '#111111'
         badge.className = [
-          'flex size-9 items-center justify-center rounded-full text-white shadow-card ring-4',
-          u.highlighted ? 'ring-done scale-115' : u.selected ? 'ring-accent' : 'ring-white',
+          'relative flex size-9 items-center justify-center rounded-full text-white shadow-card ring-4 transition-transform group-hover:scale-110',
+          u.highlighted ? 'ring-done scale-110' : u.selected ? 'ring-accent' : 'ring-white',
         ].join(' ')
         badge.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>`
 
+        const statusDot = document.createElement('span')
+        statusDot.style.backgroundColor = statusDotColor[u.status]
+        statusDot.className = 'absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-white'
+        badge.appendChild(statusDot)
+
         const tip = document.createElement('span')
-        tip.className = 'pointer-events-none absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 rounded-full bg-ink px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-card'
-        tip.textContent = u.name
+        tip.className = [
+          'pointer-events-none absolute bottom-full left-1/2 mb-2.5 -translate-x-1/2 rounded-2xl bg-white/95 px-3 py-2 text-left text-ink shadow-lg ring-1 ring-black/10 backdrop-blur-md transition-opacity whitespace-nowrap',
+          u.selected || u.highlighted ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+        ].join(' ')
+
+        const topRow = document.createElement('span')
+        topRow.className = 'flex items-center gap-1.5'
+        const nameSpan = document.createElement('span')
+        nameSpan.className = 'text-[12px] font-semibold text-ink'
+        nameSpan.textContent = u.name
+        topRow.appendChild(nameSpan)
+        if (u.categoryLabel) {
+          const catBadge = document.createElement('span')
+          catBadge.className = 'rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-muted'
+          catBadge.textContent = u.categoryLabel
+          topRow.appendChild(catBadge)
+        }
+        tip.appendChild(topRow)
+
+        const bottomRow = document.createElement('span')
+        bottomRow.className = 'mt-1 flex items-center gap-2 text-[11px] font-medium text-muted'
+        const statusWrap = document.createElement('span')
+        statusWrap.className = 'flex items-center gap-1 font-semibold text-ink'
+        const miniDot = document.createElement('span')
+        miniDot.style.backgroundColor = statusDotColor[u.status]
+        miniDot.className = 'inline-block size-2 rounded-full'
+        statusWrap.appendChild(miniDot)
+        statusWrap.appendChild(document.createTextNode(statusText[u.status]))
+        bottomRow.appendChild(statusWrap)
+
+        if (u.crewLabel) {
+          const crewSpan = document.createElement('span')
+          crewSpan.textContent = `· ${u.crewLabel}`
+          bottomRow.appendChild(crewSpan)
+        }
+        if (typeof u.activeIncidents === 'number') {
+          const incSpan = document.createElement('span')
+          incSpan.textContent = `· ${u.activeIncidents} phiếu`
+          bottomRow.appendChild(incSpan)
+        }
+        tip.appendChild(bottomRow)
+
+        const arrow = document.createElement('span')
+        arrow.className =
+          'absolute top-full left-1/2 -mt-1 size-2 -translate-x-1/2 rotate-45 bg-white/95 ring-r ring-b ring-black/10'
+        tip.appendChild(arrow)
 
         wrap.appendChild(badge)
         wrap.appendChild(tip)

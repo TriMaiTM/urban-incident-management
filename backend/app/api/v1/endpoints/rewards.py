@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_current_user, get_current_user_optional
+from app.api.deps import get_current_user, get_current_user_optional, require_roles
 from app.core.database import get_db
 from app.models.incident import Incident
 from app.models.reward import RewardRedemption
@@ -47,8 +47,9 @@ def _period_cutoff(period: Literal["month", "quarter", "all"]) -> datetime | Non
     return None
 
 
-def _format_display_name(full_name: str, is_authenticated: bool) -> str:
-    if is_authenticated:
+def _format_display_name(full_name: str, is_self: bool = False) -> str:
+    """Always mask other citizens' names on public/shared leaderboard per Decree 13."""
+    if is_self:
         return full_name
     return abbreviate_person_name(full_name) or "Công dân Đà Nẵng"
 
@@ -80,10 +81,11 @@ async def _compute_ranked_entries(
     if not user_ids:
         return []
 
-    users_res = await db.execute(select(User).where(User.id.in_(user_ids)))
+    users_res = await db.execute(
+        select(User).where(User.id.in_(user_ids), User.role == "CITIZEN")
+    )
     users_by_id = {u.id: u for u in users_res.scalars().all()}
 
-    is_authenticated = current_user is not None
     raw_rows: list[tuple[int, int, float, UUID, LeaderboardEntryOut]] = []
 
     for uid, user_incidents in by_user.items():
@@ -102,7 +104,7 @@ async def _compute_ranked_entries(
         entry = LeaderboardEntryOut(
             rank=0,
             user_id=uid,
-            display_name=user_obj.full_name if is_me else _format_display_name(user_obj.full_name, is_authenticated),
+            display_name=_format_display_name(user_obj.full_name, is_self=is_me),
             tier_code=summary["tier"]["code"],
             tier_name=summary["tier"]["name"],
             verified_reports=summary["verified_reports"],
@@ -221,7 +223,7 @@ async def get_my_rewards(
 async def redeem_reward(
     body: RewardRedeemIn,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["CITIZEN"])),
 ) -> RewardRedemptionOut:
     code = body.reward_code.strip().upper()
     reward_item = REWARD_CATALOG_BY_CODE.get(code)
@@ -230,6 +232,11 @@ async def redeem_reward(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Không tìm thấy phần thưởng có mã '{code}'.",
         )
+
+    # Lock user row inside transaction to prevent concurrent double-spend of reward points
+    await db.execute(
+        select(User.id).where(User.id == current_user.id).with_for_update()
+    )
 
     inc_stmt = (
         select(Incident)

@@ -18,13 +18,18 @@ from app.schemas.incident import DepartmentCreateIn, DepartmentOut, DepartmentUp
 router = APIRouter(prefix="/departments", tags=["Departments & Agencies"])
 
 _DEPARTMENT_STATIONS: dict[str, tuple[float, float, str]] = {
-    "SGTVT_DN": (108.2180, 16.0748, "Trạm Sở GTVT · Hải Châu"),
-    "CTN_DN": (108.1965, 16.0655, "Trạm Thoát nước · Thanh Khê"),
-    "CCX_DN": (108.2145, 16.0565, "Trạm Cây xanh · Hải Châu"),
-    "CMT_DN": (108.2420, 16.0580, "Trạm Môi trường · Sơn Trà"),
-    "CCS_DN": (108.2340, 16.0710, "Trạm Chiếu sáng · Sơn Trà"),
-    "UBND_HC": (108.2215, 16.0695, "Trụ sở UBND Hải Châu"),
-    "UBND_TK": (108.1890, 16.0660, "Trụ sở UBND Thanh Khê"),
+    "SGTVT_DN": (108.2241, 16.0777, "24 Trần Phú, Hải Châu (TTHC TP)"),
+    "CTN_DN": (108.2108, 16.0301, "18 Hồ Nguyên Trừng, Hải Châu"),
+    "CCX_DN": (108.2417, 16.0472, "141 Ngũ Hành Sơn, Ngũ Hành Sơn"),
+    "CMT_DN": (108.2219, 16.0372, "471 Núi Thành, Hải Châu"),
+    "CCS_DN": (108.2190, 16.0636, "19 Lê Hồng Phong, Hải Châu"),
+    "UBND_HC": (108.2232, 16.0620, "270 Trần Phú, Hải Châu"),
+    "UBND_TK": (108.1827, 16.0666, "503 Trần Cao Vân, Thanh Khê"),
+    "UBND_ST": (108.2374, 16.0764, "02 Đông Giang, Sơn Trà"),
+    "UBND_CL": (108.2044, 16.0157, "40 Ông Ích Đường, Cẩm Lệ"),
+    "UBND_NHS": (108.2596, 15.9986, "486 Lê Văn Hiến, Ngũ Hành Sơn"),
+    "UBND_LC": (108.1618, 16.0672, "168 Nguyễn Sinh Sắc, Liên Chiểu"),
+    "UBND_HV": (108.1518, 16.0008, "TTHC Hòa Vang, QL14B, Hòa Phong"),
 }
 
 
@@ -33,10 +38,12 @@ class FieldUnitOut(BaseModel):
     department_id: UUID
     code: str
     name: str
+    level: str
     status: Literal["idle", "moving", "working"]
     lng: float
     lat: float
     crew_count: int
+    on_shift_count: int = 0
     active_incidents: int
     in_progress_incidents: int
     contact_phone: str | None = None
@@ -56,11 +63,19 @@ async def get_field_units(
     departments = list(dept_res.scalars().all())
 
     tech_res = await db.execute(
-        select(User.department_id, func.count(User.id))
-        .where(User.role == "TECHNICIAN", User.is_active.is_(True), User.department_id.is_not(None))
+        select(
+            User.department_id,
+            func.count(User.id),
+            func.count(User.id).filter(User.is_on_shift.is_(True)),
+        )
+        .where(User.role == "TECHNICIAN", User.is_locked.is_(False), User.department_id.is_not(None))
         .group_by(User.department_id)
     )
-    tech_counts = {row[0]: int(row[1]) for row in tech_res.all()}
+    tech_counts: dict[UUID, int] = {}
+    on_shift_counts: dict[UUID, int] = {}
+    for row in tech_res.all():
+        tech_counts[row[0]] = int(row[1])
+        on_shift_counts[row[0]] = int(row[2])
 
     inc_res = await db.execute(
         select(Incident.assigned_department_id, Incident.status, func.count(Incident.id))
@@ -103,10 +118,12 @@ async def get_field_units(
                 department_id=dept.id,
                 code=dept.code,
                 name=dept.name,
+                level=dept.level,
                 status=unit_status,
                 lng=lng,
                 lat=lat,
-                crew_count=max(tech_counts.get(dept.id, 0), 1),
+                crew_count=tech_counts.get(dept.id, 0),
+                on_shift_count=on_shift_counts.get(dept.id, 0),
                 active_incidents=active,
                 in_progress_incidents=in_prog,
                 contact_phone=dept.contact_phone,

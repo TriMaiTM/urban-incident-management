@@ -32,8 +32,11 @@ import {
   Trophy,
   type LucideProps,
 } from 'lucide-react'
-import type { ComponentType, ReactNode } from 'react'
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
+import Link from 'next/link'
 import { Avatar, Button, IconChip, StatusPill, cn, ic } from './primitives'
+import { AUTH_CHANGE_EVENT, type ApiUserOut, getStoredUser } from '../lib/backend-api'
+import { getTickets, useTicketVersion } from '../data/tickets'
 
 type Icon = ComponentType<LucideProps>
 const items: { icon: Icon; label: string }[] = [
@@ -75,10 +78,23 @@ export function SidebarNav({ mode, active = 0 }: { mode: 'rail' | 'expanded' | '
 /* 10. TopPillNav: ba viên tách rời (logo | đề mục | tìm kiếm, thông báo, hồ sơ) */
 export function TopPillNav(_: { active?: number }) {
   const cur = pathNow()
+  const [user, setUser] = useState<ApiUserOut | null>(null)
+
+  useEffect(() => {
+    const sync = () => setUser(getStoredUser())
+    sync()
+    window.addEventListener(AUTH_CHANGE_EVENT, sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(AUTH_CHANGE_EVENT, sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [])
+
   const pill = 'flex items-center rounded-full bg-card p-2 shadow-card'
   return (
     <div className="flex items-center justify-between gap-3">
-      <a href="/" className={cn(pill, 'gap-2 py-2 pr-5 pl-2 text-[14px] font-bold')}><IconChip icon={MapPin} tone="ink" size={32} />Đà Nẵng</a>
+      <Link href="/" className={cn(pill, 'gap-2 py-2 pr-5 pl-2 text-[14px] font-bold')}><IconChip icon={MapPin} tone="ink" size={32} />Đà Nẵng</Link>
       <nav className={cn(pill, 'gap-1')}>
         {citizenItems.filter((t) => t !== profileItem).map((t) => (
           <a key={t.path} href={t.path} className={cn('inline-flex h-10 items-center rounded-full px-4 text-[14px] font-semibold transition', t.match(cur) ? 'bg-ink text-white' : 'text-muted hover:bg-surface hover:text-ink')}>{t.label}</a>
@@ -87,7 +103,11 @@ export function TopPillNav(_: { active?: number }) {
       <div className={cn(pill, 'gap-2')}>
         <a href="/incidents" aria-label="Tra cứu" className="flex size-10 items-center justify-center rounded-full bg-surface transition hover:bg-page"><Search size={16} {...ic} /></a>
         <a href="/citizen/notifications" aria-label="Thông báo" className={cn('flex size-10 items-center justify-center rounded-full transition', cur === '/citizen/notifications' ? 'bg-ink text-white' : 'bg-surface hover:bg-page')}><Bell size={16} {...ic} /></a>
-        <a href="/profile" aria-label="Hồ sơ" className={cn('rounded-full', cur === '/profile' && 'ring-2 ring-ink')}><Avatar name="Nguyễn Minh" /></a>
+        {user ? (
+          <a href="/profile" aria-label="Hồ sơ" title={user.full_name} className={cn('rounded-full', cur === '/profile' && 'ring-2 ring-ink')}><Avatar name={user.full_name} /></a>
+        ) : (
+          <a href="/auth/login" className="inline-flex h-10 items-center rounded-full bg-ink px-4 text-[13px] font-semibold text-white transition hover:bg-ink/85">Đăng nhập</a>
+        )}
       </div>
     </div>
   )
@@ -197,9 +217,13 @@ const adminItems: NavItem[] = [
 ]
 const roleItems: Record<Role, NavItem[]> = { citizen: citizenItems, dispatcher: dispatcherItems, technician: technicianItems, admin: adminItems }
 function LinkNav({ role, mode }: { role: Role; mode: 'rail' | 'tabbar' }) {
+  const version = useTicketVersion()
   const items = roleItems[role]
   const cur = pathNow()
-  if (typeof window !== 'undefined' && cur !== '/profile') localStorage.setItem('urbana.role', role)
+  const pendingVerifyCount =
+    role === 'dispatcher'
+      ? (void version, getTickets().filter((t) => t.status === 'RESOLVED').length)
+      : 0
   if (mode === 'tabbar')
     return (
       <nav className="flex w-[390px] max-w-full items-center justify-around rounded-card bg-card p-2 shadow-card">
@@ -213,12 +237,21 @@ function LinkNav({ role, mode }: { role: Role; mode: 'rail' | 'tabbar' }) {
     )
   return (
     <nav className="flex w-16 flex-col items-center gap-2 rounded-card bg-surface p-2">
-      {items.map((it) => (
-        <a key={it.path} href={it.path} aria-label={it.label} className={cn('group relative flex size-12 items-center justify-center rounded-tile transition', it.match(cur) ? 'bg-ink text-white' : 'text-muted hover:bg-card hover:text-ink')}>
-          <it.icon size={20} {...ic} />
-          <span role="tooltip" className="pointer-events-none absolute top-1/2 left-full z-[100] ml-3 -translate-y-1/2 translate-x-1 rounded-tile bg-card px-4 py-2.5 text-[14px] font-medium whitespace-nowrap text-ink opacity-0 shadow-[0_8px_32px_rgba(0,0,0,0.14)] ring-1 ring-black/5 transition duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100">{it.label}</span>
-        </a>
-      ))}
+      {items.map((it) => {
+        const showVerifyDot = it.path === '/dispatcher/verify' && pendingVerifyCount > 0
+        return (
+          <a key={it.path} href={it.path} aria-label={it.label} className={cn('group relative flex size-12 items-center justify-center rounded-tile transition', it.match(cur) ? 'bg-ink text-white' : 'text-muted hover:bg-card hover:text-ink')}>
+            <it.icon size={20} {...ic} />
+            {showVerifyDot && (
+              <span
+                aria-label={`${pendingVerifyCount} phiếu chờ nghiệm thu`}
+                className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-surface"
+              />
+            )}
+            <span role="tooltip" className="pointer-events-none absolute top-1/2 left-full z-[100] ml-3 -translate-y-1/2 translate-x-1 rounded-tile bg-card px-4 py-2.5 text-[14px] font-medium whitespace-nowrap text-ink opacity-0 shadow-[0_8px_32px_rgba(0,0,0,0.14)] ring-1 ring-black/5 transition duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100">{it.label}</span>
+          </a>
+        )
+      })}
     </nav>
   )
 }
@@ -228,7 +261,14 @@ export const CitizenTabBar = () => <LinkNav role="citizen" mode="tabbar" />
 export const AdminRail = () => <LinkNav role="admin" mode="rail" />
 
 export const RoleNav = ({ role, mode }: { role: Role; mode: 'rail' | 'tabbar' }) => <LinkNav role={role} mode={mode} />
-export const currentRole = (): Role =>
-  (new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '').get('role') ??
-    (typeof window !== 'undefined' ? localStorage.getItem('urbana.role') : null) ??
-    'citizen') as Role
+export const currentRole = (): Role => {
+  if (typeof window === 'undefined') return 'citizen'
+  const storedUser = getStoredUser()
+  if (storedUser?.role) {
+    const r = storedUser.role.toLowerCase()
+    if (r === 'citizen' || r === 'dispatcher' || r === 'technician' || r === 'admin') {
+      return r
+    }
+  }
+  return 'citizen'
+}

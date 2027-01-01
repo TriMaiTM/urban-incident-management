@@ -251,7 +251,10 @@ class IncidentOut(BaseModel):
     longitude: float
     anonymized_image_url: str | None = None
     category_code: str | None = None
+    assigned_department_id: UUID | None = None
     assigned_department_code: str | None = None
+    assigned_technician_id: UUID | None = None
+    citizen_id: UUID | None = None
     duplicate_count: int = 0
     rejection_reason: str | None = None
     sla_due_at: datetime | None = None
@@ -320,6 +323,7 @@ class IncidentOut(BaseModel):
             "updated_at",
             "citizen_id",
             "citizen_contact",
+            "assigned_department_id",
             "assigned_technician_id",
             "is_duplicate_of_id",
             "ai_classification_raw",

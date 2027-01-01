@@ -23,6 +23,8 @@ export interface ApiUserOut {
   department_id: string | null
   avatar_url: string | null
   is_locked: boolean
+  is_on_shift?: boolean
+  shift_started_at?: string | null
   created_at: string
 }
 
@@ -105,7 +107,10 @@ export interface ApiIncidentOut {
   longitude: number
   anonymized_image_url: string | null
   category_code: string | null
+  citizen_id?: string | null
+  assigned_department_id?: string | null
   assigned_department_code: string | null
+  assigned_technician_id?: string | null
   duplicate_count: number
   rejection_reason: string | null
   sla_due_at: string | null
@@ -320,11 +325,32 @@ async function requestJson<T>(
     headers,
   })
   if (!res.ok) {
+    const isAuthCredentialEndpoint =
+      path.startsWith('/api/v1/auth/login') ||
+      path.startsWith('/api/v1/auth/google') ||
+      path.startsWith('/api/v1/auth/change-password')
+    if (res.status === 401 && token && !isAuthCredentialEndpoint) {
+      clearAuthSession()
+    }
     let detail = `HTTP ${res.status}`
     try {
       const errBody = (await res.json()) as { detail?: unknown }
       if (typeof errBody.detail === 'string') {
         detail = errBody.detail
+      } else if (Array.isArray(errBody.detail)) {
+        const msgs = errBody.detail
+          .map((item) => {
+            if (item && typeof item === 'object' && 'msg' in item && typeof item.msg === 'string') {
+              const loc =
+                'loc' in item && Array.isArray(item.loc)
+                  ? (item.loc as unknown[]).filter((p) => p !== 'body').join('.')
+                  : ''
+              return loc ? `${loc}: ${item.msg}` : item.msg
+            }
+            return ''
+          })
+          .filter(Boolean)
+        if (msgs.length > 0) detail = msgs.join('; ')
       }
     } catch {
       // ignore non-json error body
@@ -337,7 +363,7 @@ async function requestJson<T>(
 export const ROLE_DEMO_EMAILS: Record<'CITIZEN' | 'DISPATCHER' | 'TECHNICIAN' | 'ADMIN', string> = {
   CITIZEN: 'citizen@danang.gov.vn',
   DISPATCHER: 'dispatcher@danang.gov.vn',
-  TECHNICIAN: 'technician@danang.gov.vn',
+  TECHNICIAN: 'tech.thoatnuoc@danang.gov.vn',
   ADMIN: 'admin@danang.gov.vn',
 }
 
@@ -356,6 +382,7 @@ export function normalizeLoginIdentifier(raw: string): string {
 export async function loginAsDemoRole(
   role: 'CITIZEN' | 'DISPATCHER' | 'TECHNICIAN' | 'ADMIN',
 ): Promise<ApiUserOut | null> {
+  if (process.env.NEXT_PUBLIC_ENABLE_DEV_MENU !== 'true') return null
   try {
     const out = await apiLogin(ROLE_DEMO_EMAILS[role], 'Password123@')
     return out.user
@@ -365,21 +392,13 @@ export async function loginAsDemoRole(
 }
 
 /**
- * Look up the seeded Technician UUID without mutating the current user's auth session in localStorage.
+ * Look up an active Technician UUID via the authenticated users endpoint without hardcoded credentials.
+ * Returns null if the caller lacks access or no active technician is found (Package 3 adds dept-scoped selection).
  */
 export async function fetchDefaultTechnicianId(): Promise<string | null> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: ROLE_DEMO_EMAILS.TECHNICIAN,
-        password: 'Password123@',
-      }),
-    })
-    if (!res.ok) return null
-    const data = (await res.json()) as ApiTokenOut
-    return data.user?.id ?? null
+    const res = await apiListUsers({ role: 'TECHNICIAN', page: 1, page_size: 10 })
+    return res.items.find((u) => !u.is_locked)?.id ?? null
   } catch {
     return null
   }
@@ -433,6 +452,7 @@ export async function apiGetMe(): Promise<ApiUserOut> {
   const user = await requestJson<ApiUserOut>('/api/v1/auth/me')
   if (typeof window !== 'undefined') {
     localStorage.setItem(USER_KEY, JSON.stringify(user))
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT))
   }
   return user
 }
@@ -448,6 +468,19 @@ export async function apiUpdateProfile(payload: {
   })
   if (typeof window !== 'undefined') {
     localStorage.setItem(USER_KEY, JSON.stringify(user))
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT))
+  }
+  return user
+}
+
+export async function apiUpdateShift(is_on_shift: boolean): Promise<ApiUserOut> {
+  const user = await requestJson<ApiUserOut>('/api/v1/auth/shift', {
+    method: 'PATCH',
+    body: JSON.stringify({ is_on_shift }),
+  })
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(USER_KEY, JSON.stringify(user))
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT))
   }
   return user
 }
@@ -578,6 +611,7 @@ export async function apiListIncidents(params?: {
   priority?: string
   district?: string
   category_code?: string
+  assigned_department_id?: string
   q?: string
   mine?: boolean
 }): Promise<ApiIncidentListOut> {
@@ -588,6 +622,7 @@ export async function apiListIncidents(params?: {
   if (params?.priority) sp.set('priority', params.priority)
   if (params?.district) sp.set('district', params.district)
   if (params?.category_code) sp.set('category_code', params.category_code)
+  if (params?.assigned_department_id) sp.set('assigned_department_id', params.assigned_department_id)
   if (params?.q) sp.set('q', params.q)
   if (params?.mine) sp.set('mine', 'true')
   const qs = sp.toString()
@@ -920,10 +955,12 @@ export interface ApiFieldUnitOut {
   department_id: string
   code: string
   name: string
+  level?: string
   status: 'idle' | 'moving' | 'working'
   lng: number
   lat: number
   crew_count: number
+  on_shift_count?: number
   active_incidents: number
   in_progress_incidents: number
   contact_phone: string | null
@@ -986,7 +1023,7 @@ export async function apiUpdateUserByAdmin(
     full_name?: string
     phone?: string
     role?: 'CITIZEN' | 'DISPATCHER' | 'TECHNICIAN' | 'ADMIN'
-    department_id?: string
+    department_id?: string | null
     is_locked?: boolean
   },
 ): Promise<ApiUserOut> {

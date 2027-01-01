@@ -67,12 +67,7 @@ async def seed_all_data():
                 session.add(zone_obj)
                 print(f"1. [CREATED] District SystemZone: {props['name']} ({props['zone_id']})")
             else:
-                zone_obj.name = props["name"]
-                zone_obj.boundary = wkb_geom
-                zone_obj.bounding_box = bounding_box
-                zone_obj.description = props["description"]
-                zone_obj.is_active = default_active
-                print(f"1. [UPDATED] District SystemZone: {props['name']} ({props['zone_id']})")
+                print(f"1. [KEPT] Existing District SystemZone: {zone_obj.name} ({zone_obj.id})")
 
         # 2. Seed Departments
         dept_data = [
@@ -83,6 +78,11 @@ async def seed_all_data():
             {"code": "CCS_DN", "name": "Công ty Quản lý Vận hành Chiếu sáng Công cộng", "level": "UTILITY_COMPANY", "email": "chieusang@danang.gov.vn", "phone": "02363822555"},
             {"code": "UBND_HC", "name": "Ủy ban Nhân dân Quận Hải Châu", "level": "DISTRICT_GOV", "email": "haichau@danang.gov.vn", "phone": "02363821234"},
             {"code": "UBND_TK", "name": "Ủy ban Nhân dân Quận Thanh Khê", "level": "DISTRICT_GOV", "email": "thanhkhe@danang.gov.vn", "phone": "02363821567"},
+            {"code": "UBND_ST", "name": "Ủy ban Nhân dân Quận Sơn Trà", "level": "DISTRICT_GOV", "email": "sontra@danang.gov.vn", "phone": "02363844340"},
+            {"code": "UBND_CL", "name": "Ủy ban Nhân dân Quận Cẩm Lệ", "level": "DISTRICT_GOV", "email": "camle@danang.gov.vn", "phone": "02363676579"},
+            {"code": "UBND_NHS", "name": "Ủy ban Nhân dân Quận Ngũ Hành Sơn", "level": "DISTRICT_GOV", "email": "nguhanhson@danang.gov.vn", "phone": "02363836115"},
+            {"code": "UBND_LC", "name": "Ủy ban Nhân dân Quận Liên Chiểu", "level": "DISTRICT_GOV", "email": "lienchieu@danang.gov.vn", "phone": "02363842228"},
+            {"code": "UBND_HV", "name": "Ủy ban Nhân dân Huyện Hòa Vang", "level": "DISTRICT_GOV", "email": "hoavang@danang.gov.vn", "phone": "02363846118"},
         ]
 
         dept_map = {}
@@ -153,11 +153,88 @@ async def seed_all_data():
                 "dept": "UBND_HC"
             },
             {
-                "email": "technician@danang.gov.vn",
+                "email": "tech.thoatnuoc@danang.gov.vn",
                 "phone": "0905000003",
-                "full_name": "Kỹ Thuật Viên Xử Lý Thoát Nước Hiện Trường",
+                "full_name": "Kỹ Thuật Viên Thoát Nước (CTN_DN)",
                 "role": "TECHNICIAN",
                 "dept": "CTN_DN"
+            },
+            {
+                "email": "tech.gtvt@danang.gov.vn",
+                "phone": "0905000011",
+                "full_name": "Kỹ Thuật Viên Cầu Đường (SGTVT_DN)",
+                "role": "TECHNICIAN",
+                "dept": "SGTVT_DN"
+            },
+            {
+                "email": "tech.cayxanh@danang.gov.vn",
+                "phone": "0905000012",
+                "full_name": "Kỹ Thuật Viên Cây Xanh (CCX_DN)",
+                "role": "TECHNICIAN",
+                "dept": "CCX_DN"
+            },
+            {
+                "email": "tech.moitruong@danang.gov.vn",
+                "phone": "0905000013",
+                "full_name": "Kỹ Thuật Viên Môi Trường (CMT_DN)",
+                "role": "TECHNICIAN",
+                "dept": "CMT_DN"
+            },
+            {
+                "email": "tech.chieusang@danang.gov.vn",
+                "phone": "0905000014",
+                "full_name": "Kỹ Thuật Viên Chiếu Sáng (CCS_DN)",
+                "role": "TECHNICIAN",
+                "dept": "CCS_DN"
+            },
+            {
+                "email": "tech.haichau@danang.gov.vn",
+                "phone": "0905000015",
+                "full_name": "Kỹ Thuật Viên Trật Tự Đô Thị (UBND_HC)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_HC"
+            },
+            {
+                "email": "tech.thanhkhe@danang.gov.vn",
+                "phone": "0905000016",
+                "full_name": "Đội Quy tắc Đô thị (UBND_TK)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_TK"
+            },
+            {
+                "email": "tech.sontra@danang.gov.vn",
+                "phone": "0905000017",
+                "full_name": "Đội Quy tắc Đô thị (UBND_ST)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_ST"
+            },
+            {
+                "email": "tech.camle@danang.gov.vn",
+                "phone": "0905000018",
+                "full_name": "Đội Quy tắc Đô thị (UBND_CL)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_CL"
+            },
+            {
+                "email": "tech.nguhanhson@danang.gov.vn",
+                "phone": "0905000019",
+                "full_name": "Đội Quy tắc Đô thị (UBND_NHS)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_NHS"
+            },
+            {
+                "email": "tech.lienchieu@danang.gov.vn",
+                "phone": "0905000020",
+                "full_name": "Đội Quy tắc Đô thị (UBND_LC)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_LC"
+            },
+            {
+                "email": "tech.hoavang@danang.gov.vn",
+                "phone": "0905000021",
+                "full_name": "Đội Quy tắc Đô thị (UBND_HV)",
+                "role": "TECHNICIAN",
+                "dept": "UBND_HV"
             },
             {
                 "email": "citizen@danang.gov.vn",
@@ -189,10 +266,7 @@ async def seed_all_data():
                 session.add(user_obj)
                 print(f"4. [CREATED] User: {u['email']} (Role: {u['role']})")
             else:
-                user_obj.password_hash = default_pwd_hash
-                user_obj.role = u["role"]
-                user_obj.department_id = user_dept_id
-                print(f"4. [UPDATED] User: {u['email']} (Role: {u['role']})")
+                print(f"4. [KEPT] Existing User: {u['email']} (Role: {user_obj.role})")
 
         await session.commit()
         print("\nAll seed data committed successfully!")

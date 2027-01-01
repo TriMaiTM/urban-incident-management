@@ -104,7 +104,11 @@ async def test_get_incident_trust_endpoint_dispatcher_only():
     )
 
     mock_db = MagicMock()
-    mock_scalars = SimpleNamespace(all=lambda: ["TRIAGED", "REJECTED"])
+    past_items = [
+        SimpleNamespace(status="ASSIGNED", history=[]),
+        SimpleNamespace(status="REJECTED", history=[]),
+    ]
+    mock_scalars = SimpleNamespace(all=lambda: past_items)
     mock_db.execute = AsyncMock(return_value=SimpleNamespace(scalars=lambda: mock_scalars))
 
     app.dependency_overrides[get_current_user] = lambda: dispatcher
