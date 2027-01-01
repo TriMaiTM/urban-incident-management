@@ -2,7 +2,6 @@
 
 from datetime import datetime, timezone
 import logging
-from pathlib import Path
 import secrets
 import string
 from uuid import uuid4
@@ -19,6 +18,7 @@ from fastapi import (
 from geoalchemy2.functions import ST_Contains, ST_MakePoint, ST_SetSRID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.v1.endpoints.incidents import (
     _get_upload_dirs,
@@ -34,7 +34,9 @@ from app.services.anonymizer import anonymize_image
 from app.services.messenger import (
     download_image_bytes,
     extract_coordinates_from_text,
+    extract_ticket_code,
     messenger_session_manager,
+    reverse_geocode_danang,
     send_facebook_message,
 )
 
@@ -55,6 +57,26 @@ LOCATION_GUIDANCE_MESSAGE = (
     "2. Hoặc gõ/dán trực tiếp tọa độ (ví dụ: 16.0611, 108.2208) vào đây."
 )
 
+WELCOME_MESSAGE = (
+    "Chào bạn! Đây là Tổng đài Tiếp nhận Sự cố Đô thị Đà Nẵng.\n"
+    "Để báo cáo sự cố, bạn chỉ cần gửi:\n"
+    "1. 01 ảnh chụp hiện trường\n"
+    "2. Vị trí GPS (chia sẻ từ Maps hoặc dán tọa độ)\n"
+    "Ảnh sẽ tự động ẩn danh khuôn mặt/biển số theo Nghị định 13."
+)
+
+STATUS_LABELS_VI: dict[str, str] = {
+    "SUBMITTED": "Mới tiếp nhận",
+    "TRIAGED": "Đã phân loại · Chờ điều động",
+    "ASSIGNED": "Đã giao đơn vị xử lý",
+    "IN_PROGRESS": "Đang khắc phục tại hiện trường",
+    "RESOLVED": "Đã xử lý · Chờ IOC nghiệm thu",
+    "CONFIRMED": "Đã hoàn tất & nghiệm thu",
+    "CLOSED": "Đã đóng phiếu",
+    "REJECTED": "Bị từ chối tiếp nhận",
+    "REOPENED": "Đã mở lại để xử lý bổ sung",
+}
+
 
 async def _validate_danang_geofence(db: AsyncSession, lat: float, long: float) -> bool:
     """Kiểm tra xem tọa độ GPS (lat, long) có thuộc ranh giới Đà Nẵng (system_zones) hay không.
@@ -72,6 +94,135 @@ async def _validate_danang_geofence(db: AsyncSession, lat: float, long: float) -
     )
     zone_res = await db.execute(zone_stmt)
     return zone_res.scalar_one_or_none() is not None
+
+
+async def _resolve_danang_district(db: AsyncSession, lat: float, long: float) -> str | None:
+    """Lấy tên quận/huyện Đà Nẵng từ bảng system_zones theo tọa độ WGS84."""
+    try:
+        point_geom = ST_SetSRID(ST_MakePoint(long, lat), 4326)
+        zone_stmt = (
+            select(SystemZone.name)
+            .where(
+                SystemZone.is_active.is_(True),
+                ST_Contains(SystemZone.boundary, point_geom),
+            )
+            .limit(1)
+        )
+        zone_res = await db.execute(zone_stmt)
+        val = zone_res.scalar_one_or_none()
+        return val.strip() if isinstance(val, str) and val.strip() else None
+    except Exception as exc:
+        logger.debug("Could not resolve district name for (%s, %s): %s", lat, long, exc)
+        return None
+
+
+async def _send_ticket_status(db: AsyncSession, psid: str, ticket_code: str) -> None:
+    """Tra cứu trạng thái thật của mã phiếu DN-YYYYMM-XXXX và gửi phản hồi cho công dân."""
+    clean_code = ticket_code.strip().upper()
+    stmt = (
+        select(Incident)
+        .options(
+            selectinload(Incident.category),
+            selectinload(Incident.assigned_department),
+        )
+        .where(Incident.ticket_code == clean_code)
+        .limit(1)
+    )
+    res = await db.execute(stmt)
+    incident = res.scalar_one_or_none()
+    if incident is None:
+        await send_facebook_message(
+            psid,
+            f"Không tìm thấy phiếu phản ánh với mã {clean_code}. Bạn kiểm tra lại mã giúp mình nhé.",
+            quick_replies=[
+                ("Báo sự cố mới", "REPORT_NEW"),
+                ("Tra cứu mã khác", "TRACK_TICKET"),
+            ],
+        )
+        return
+
+    status_vi = STATUS_LABELS_VI.get(incident.status, incident.status)
+    dept_name = (
+        incident.assigned_department.name
+        if incident.assigned_department is not None
+        else "Đang chờ phân công"
+    )
+    sla_text = ""
+    if incident.sla_due_at is not None:
+        sla_text = f"\nHạn xử lý (SLA): {incident.sla_due_at.strftime('%H:%M %d/%m/%Y')} UTC"
+
+    location_text = incident.address_text or (
+        f"{incident.district}, Đà Nẵng" if incident.district else "Đà Nẵng"
+    )
+    msg = (
+        f"📋 Trạng thái phiếu {incident.ticket_code}\n"
+        f"• Tình trạng: {status_vi}\n"
+        f"• Nội dung: {incident.title}\n"
+        f"• Địa điểm: {location_text}\n"
+        f"• Đơn vị: {dept_name}"
+        f"{sla_text}"
+    )
+    await send_facebook_message(
+        psid,
+        msg,
+        quick_replies=[
+            ("Cập nhật lại", f"TRACK:{incident.ticket_code}"),
+            ("Báo sự cố mới", "REPORT_NEW"),
+        ],
+    )
+
+
+async def _handle_action_payload(db: AsyncSession, psid: str, payload: str) -> None:
+    """Xử lý postback từ Persistent Menu / Get Started / Button Template / Quick Reply."""
+    action = payload.strip()
+    if action in {"GET_STARTED", "REPORT_NEW"}:
+        messenger_session_manager.clear_session(psid)
+        await send_facebook_message(
+            psid,
+            WELCOME_MESSAGE,
+            quick_replies=[
+                ("Hướng dẫn vị trí", "GUIDE_LOCATION"),
+                ("Tra cứu mã phiếu", "TRACK_TICKET"),
+            ],
+        )
+        return
+
+    if action == "GUIDE_LOCATION":
+        await send_facebook_message(
+            psid,
+            LOCATION_GUIDANCE_MESSAGE,
+            quick_replies=[
+                ("Tra cứu mã phiếu", "TRACK_TICKET"),
+                ("Hủy phiên", "CANCEL_SESSION"),
+            ],
+        )
+        return
+
+    if action == "TRACK_TICKET":
+        await send_facebook_message(
+            psid,
+            "Bạn hãy nhập mã phiếu (ví dụ: DN-202701-XXXX) để kiểm tra tiến độ xử lý nhé.",
+            quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
+        )
+        return
+
+    if action == "CANCEL_SESSION":
+        messenger_session_manager.clear_session(psid)
+        await send_facebook_message(
+            psid,
+            "Đã hủy phiên báo cáo đang dở. Khi cần phản ánh sự cố mới, bạn chọn bên dưới nhé.",
+            quick_replies=[
+                ("Báo sự cố mới", "REPORT_NEW"),
+                ("Tra cứu mã phiếu", "TRACK_TICKET"),
+            ],
+        )
+        return
+
+    if action.startswith("TRACK:"):
+        code = action.split(":", 1)[1].strip()
+        if code:
+            await _send_ticket_status(db, psid, code)
+        return
 
 
 @router.get("/facebook", response_class=Response)
@@ -109,7 +260,7 @@ async def handle_facebook_webhook(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Xử lý sự kiện tin nhắn, ảnh, và tọa độ từ Facebook Messenger."""
+    """Xử lý sự kiện tin nhắn, postback, quick reply, ảnh, và tọa độ từ Facebook Messenger."""
     if payload.object != "page":
         return Response(content="NOT_A_PAGE", media_type="text/plain", status_code=200)
 
@@ -119,8 +270,26 @@ async def handle_facebook_webhook(
     for entry in payload.entry:
         for item in entry.messaging:
             psid = item.sender.id
+
+            # 0. Xử lý Postback (Get Started / Persistent Menu / Button Template)
+            if item.postback and item.postback.payload:
+                await _handle_action_payload(db, psid, item.postback.payload)
+                continue
+
             if not item.message:
                 continue
+
+            # 0b. Xử lý Quick Reply click
+            if item.message.quick_reply and item.message.quick_reply.payload:
+                await _handle_action_payload(db, psid, item.message.quick_reply.payload)
+                continue
+
+            # 0c. Nếu người dùng nhắn mã phiếu DN-YYYYMM-XXXX (không đính kèm ảnh), tra cứu ngay
+            if item.message.text and not item.message.attachments:
+                queried_code = extract_ticket_code(item.message.text)
+                if queried_code and extract_coordinates_from_text(item.message.text) is None:
+                    await _send_ticket_status(db, psid, queried_code)
+                    continue
 
             session = messenger_session_manager.get_or_create_session(psid)
 
@@ -136,6 +305,7 @@ async def handle_facebook_webhook(
                         await send_facebook_message(
                             psid,
                             DANANG_OUT_OF_BOUNDS_MESSAGE,
+                            quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
                         )
                         continue
 
@@ -148,6 +318,7 @@ async def handle_facebook_webhook(
                         await send_facebook_message(
                             psid,
                             f"Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: {coords[0]:.4f}, kinh độ: {coords[1]:.4f}). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+                            quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                         )
                 else:
                     if not item.message.attachments and not session.is_complete():
@@ -155,11 +326,16 @@ async def handle_facebook_webhook(
                             await send_facebook_message(
                                 psid,
                                 LOCATION_GUIDANCE_MESSAGE,
+                                quick_replies=[
+                                    ("Tra cứu mã phiếu", "TRACK_TICKET"),
+                                    ("Hủy phiên", "CANCEL_SESSION"),
+                                ],
                             )
                         else:
                             await send_facebook_message(
                                 psid,
                                 "Hệ thống đã nhận được vị trí. Vui lòng gửi thêm 01 bức ảnh hiện trường sự cố để hoàn tất phản ánh.",
+                                quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                             )
 
             # 2. Xử lý tệp đính kèm (attachments: ảnh, location native, hoặc link chia sẻ bản đồ)
@@ -177,6 +353,7 @@ async def handle_facebook_webhook(
                             await send_facebook_message(
                                 psid,
                                 DANANG_OUT_OF_BOUNDS_MESSAGE,
+                                quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
                             )
                             break
 
@@ -185,6 +362,7 @@ async def handle_facebook_webhook(
                             await send_facebook_message(
                                 psid,
                                 "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng. Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+                                quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                             )
                     elif att.type == "image" and att.payload and att.payload.url:
                         session = messenger_session_manager.update_image(psid, att.payload.url)
@@ -193,6 +371,10 @@ async def handle_facebook_webhook(
                             await send_facebook_message(
                                 psid,
                                 LOCATION_GUIDANCE_MESSAGE,
+                                quick_replies=[
+                                    ("Tra cứu mã phiếu", "TRACK_TICKET"),
+                                    ("Hủy phiên", "CANCEL_SESSION"),
+                                ],
                             )
                     elif att.payload and att.payload.url:
                         att_coords = extract_coordinates_from_text(att.payload.url)
@@ -206,6 +388,7 @@ async def handle_facebook_webhook(
                                 await send_facebook_message(
                                     psid,
                                     DANANG_OUT_OF_BOUNDS_MESSAGE,
+                                    quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
                                 )
                                 break
 
@@ -216,6 +399,7 @@ async def handle_facebook_webhook(
                                 await send_facebook_message(
                                     psid,
                                     f"Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: {att_coords[0]:.4f}, kinh độ: {att_coords[1]:.4f}). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+                                    quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
                                 )
 
             # 3. Kiểm tra hoàn thành session (đủ ảnh và tọa độ GPS)
@@ -255,6 +439,11 @@ async def handle_facebook_webhook(
                             break
                         service_request_id = f"DN-{month_str}-{''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(4))}"
 
+                    district_name = await _resolve_danang_district(db, session.lat, session.long)
+                    address_text = await reverse_geocode_danang(
+                        session.lat, session.long, fallback_district=district_name
+                    )
+
                     incident = Incident(
                         id=incident_id,
                         ticket_code=service_request_id,
@@ -264,7 +453,8 @@ async def handle_facebook_webhook(
                         status="SUBMITTED",
                         channel="MESSENGER",
                         citizen_contact=f"FB_PSID:{psid}",
-                        address_text=f"Đà Nẵng (GPS: {session.lat:.5f}, {session.long:.5f})",
+                        address_text=address_text,
+                        district=district_name,
                         location=ST_SetSRID(ST_MakePoint(session.long, session.lat), 4326),
                         duplicate_count=0,
                         sla_due_at=calculate_sla_due_at("NORMAL", now),
@@ -300,7 +490,24 @@ async def handle_facebook_webhook(
 
                     await send_facebook_message(
                         psid,
-                        f"Cảm ơn bạn! Phản ánh sự cố đã được tiếp nhận thành công vào hệ thống đô thị Đà Nẵng. Mã tra cứu: {service_request_id}.",
+                        (
+                            f"Đã tiếp nhận phản ánh thành công!\n"
+                            f"Mã tra cứu: {service_request_id}\n"
+                            f"Khu vực: {address_text}\n"
+                            f"Ảnh đã tự động ẩn danh theo Nghị định 13 và đang chờ AI phân loại."
+                        ),
+                        buttons=[
+                            {
+                                "type": "postback",
+                                "title": "Xem tiến độ phiếu",
+                                "payload": f"TRACK:{service_request_id}",
+                            },
+                            {
+                                "type": "postback",
+                                "title": "Báo sự cố mới",
+                                "payload": "REPORT_NEW",
+                            },
+                        ],
                     )
                     messenger_session_manager.clear_session(psid)
                 except Exception as exc:
@@ -313,7 +520,10 @@ async def handle_facebook_webhook(
                     await send_facebook_message(
                         psid,
                         "Rất tiếc, đã có lỗi xảy ra trong quá trình xử lý ảnh hiện trường. Vui lòng gửi lại bức ảnh để hệ thống thử lại.",
+                        quick_replies=[
+                            ("Báo sự cố mới", "REPORT_NEW"),
+                            ("Hủy phiên", "CANCEL_SESSION"),
+                        ],
                     )
 
     return Response(content="EVENT_RECEIVED", media_type="text/plain", status_code=200)
-

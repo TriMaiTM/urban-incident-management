@@ -275,6 +275,10 @@ async def test_webhook_post_text_only_sends_guidance(
     mock_send.assert_awaited_once_with(
         "psid_user_guidance",
         LOCATION_GUIDANCE_MESSAGE,
+        quick_replies=[
+            ("Tra cứu mã phiếu", "TRACK_TICKET"),
+            ("Hủy phiên", "CANCEL_SESSION"),
+        ],
     )
     session = messenger_session_manager.get_session("psid_user_guidance")
     assert session is not None
@@ -343,6 +347,10 @@ async def test_webhook_post_image_first_then_location(
     mock_send.assert_awaited_with(
         "psid_dragon_bridge",
         LOCATION_GUIDANCE_MESSAGE,
+        quick_replies=[
+            ("Tra cứu mã phiếu", "TRACK_TICKET"),
+            ("Hủy phiên", "CANCEL_SESSION"),
+        ],
     )
     session_step1 = messenger_session_manager.get_session("psid_dragon_bridge")
     assert session_step1 is not None
@@ -398,7 +406,7 @@ async def test_webhook_post_image_first_then_location(
     assert incident.description == "Mặt cầu Rồng bị bong tróc nhựa đường"
     assert incident.priority == "NORMAL"
     assert incident.status == "SUBMITTED"
-    assert incident.address_text == "Đà Nẵng (GPS: 16.06110, 108.22080)"
+    assert incident.address_text == "DANANG_CORE, Đà Nẵng"
     assert mock_db_session.committed is True
 
     # Verify Media records
@@ -424,7 +432,8 @@ async def test_webhook_post_image_first_then_location(
     # Verify success confirmation message sent to citizen
     last_call = mock_send.await_args_list[-1]
     assert last_call.args[0] == "psid_dragon_bridge"
-    assert f"Mã tra cứu: {incident.ticket_code}." in last_call.args[1]
+    assert f"Mã tra cứu: {incident.ticket_code}" in last_call.args[1]
+    assert last_call.kwargs["buttons"][0]["payload"] == f"TRACK:{incident.ticket_code}"
 
     # Verify session is cleaned up
     assert messenger_session_manager.get_session("psid_dragon_bridge") is None
@@ -491,6 +500,7 @@ async def test_webhook_post_location_first_then_image(
     mock_send.assert_awaited_with(
         "psid_loc_first",
         "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng. Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_loc_first")
     assert session is not None
@@ -587,6 +597,7 @@ async def test_webhook_post_location_out_of_bounds_geofence(
     mock_send.assert_awaited_once_with(
         "psid_hanoi_user",
         "Hiện tại hệ thống chỉ tiếp nhận sự cố trong Vùng Đô thị Trung tâm Đà Nẵng (Hải Châu, Thanh Khê, Sơn Trà, Ngũ Hành Sơn, Cẩm Lệ, Liên Chiểu, Hòa Vang). Vị trí bạn chia sẻ nằm ngoài phạm vi hỗ trợ.",
+        quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
     )
     assert messenger_session_manager.get_session("psid_hanoi_user") is None
     assert len(mock_db_session.added) == 0
@@ -690,6 +701,7 @@ async def test_webhook_post_text_raw_coordinates_danang(
     mock_send.assert_awaited_with(
         "psid_raw_coords",
         "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: 16.0611, kinh độ: 108.2208). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_raw_coords")
     assert session is not None
@@ -733,7 +745,7 @@ async def test_webhook_post_text_raw_coordinates_danang(
     assert incident.channel == "MESSENGER"
     assert incident.ticket_code.startswith("DN-")
     assert incident.description == "Sạt lở bờ kè sông Hàn"
-    assert incident.address_text == "Đà Nẵng (GPS: 16.06110, 108.22080)"
+    assert incident.address_text == "DANANG_CORE, Đà Nẵng"
     assert mock_db_session.committed is True
     assert messenger_session_manager.get_session("psid_raw_coords") is None
 
@@ -789,6 +801,7 @@ async def test_webhook_post_text_apple_maps_link(
     mock_send.assert_awaited_with(
         "psid_apple_link",
         "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: 16.0611, kinh độ: 108.2208). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_apple_link")
     assert session is not None
@@ -883,6 +896,7 @@ async def test_webhook_post_text_google_maps_link(
     mock_send.assert_awaited_with(
         "psid_google_link",
         "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: 16.0611, kinh độ: 108.2208). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_google_link")
     assert session is not None
@@ -964,6 +978,7 @@ async def test_webhook_post_text_coordinates_out_of_bounds(
     mock_send.assert_awaited_once_with(
         "psid_hanoi_text",
         DANANG_OUT_OF_BOUNDS_MESSAGE,
+        quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
     )
     assert messenger_session_manager.get_session("psid_hanoi_text") is None
     assert len(mock_db_session.added) == 0
@@ -1027,6 +1042,7 @@ async def test_webhook_post_attachment_url_contains_coordinates(
     mock_send.assert_awaited_with(
         "psid_att_url",
         "Hệ thống đã xác nhận vị trí của bạn tại Đà Nẵng (vĩ độ: 16.0611, kinh độ: 108.2208). Vui lòng gửi thêm 01 bức ảnh chụp hiện trường sự cố.",
+        quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     session = messenger_session_manager.get_session("psid_att_url")
     assert session is not None
@@ -1108,6 +1124,7 @@ async def test_webhook_post_text_after_location_missing_image(
     mock_send.assert_awaited_once_with(
         "psid_loc_no_img",
         "Hệ thống đã nhận được vị trí. Vui lòng gửi thêm 01 bức ảnh hiện trường sự cố để hoàn tất phản ánh.",
+        quick_replies=[("Hủy phiên", "CANCEL_SESSION")],
     )
     assert len(mock_db_session.added) == 0
 
@@ -1154,6 +1171,164 @@ async def test_webhook_post_attachment_url_out_of_bounds(
     mock_send.assert_awaited_once_with(
         "psid_att_oob",
         DANANG_OUT_OF_BOUNDS_MESSAGE,
+        quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
     )
     assert messenger_session_manager.get_session("psid_att_oob") is None
+
+
+@pytest.mark.asyncio
+async def test_webhook_postback_get_started_and_cancel(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify GET_STARTED and CANCEL_SESSION postbacks respond with quick replies."""
+    from app.api.v1.endpoints.webhooks import WELCOME_MESSAGE
+
+    mock_send = AsyncMock(return_value=True)
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.send_facebook_message", mock_send)
+
+    messenger_session_manager.update_text("psid_pb", "draft note")
+    payload_start = {
+        "object": "page",
+        "entry": [
+            {
+                "id": "page_id_101",
+                "messaging": [
+                    {
+                        "sender": {"id": "psid_pb"},
+                        "recipient": {"id": "page_id_101"},
+                        "postback": {"title": "Bắt đầu", "payload": "GET_STARTED"},
+                    }
+                ],
+            }
+        ],
+    }
+    res = await client.post("/api/v1/webhooks/facebook", json=payload_start)
+    assert res.status_code == 200
+    assert messenger_session_manager.get_session("psid_pb") is None
+    mock_send.assert_awaited_with(
+        "psid_pb",
+        WELCOME_MESSAGE,
+        quick_replies=[
+            ("Hướng dẫn vị trí", "GUIDE_LOCATION"),
+            ("Tra cứu mã phiếu", "TRACK_TICKET"),
+        ],
+    )
+
+    messenger_session_manager.update_text("psid_pb", "draft 2")
+    payload_cancel = {
+        "object": "page",
+        "entry": [
+            {
+                "id": "page_id_101",
+                "messaging": [
+                    {
+                        "sender": {"id": "psid_pb"},
+                        "recipient": {"id": "page_id_101"},
+                        "message": {
+                            "mid": "mid_qr_1",
+                            "text": "Hủy phiên",
+                            "quick_reply": {"payload": "CANCEL_SESSION"},
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+    res_cancel = await client.post("/api/v1/webhooks/facebook", json=payload_cancel)
+    assert res_cancel.status_code == 200
+    assert messenger_session_manager.get_session("psid_pb") is None
+    assert "Đã hủy phiên" in mock_send.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_webhook_ticket_code_lookup_replies_with_status(
+    client: httpx.AsyncClient,
+    mock_db_session: MockAsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify texting a ticket code DN-YYYYMM-XXXX looks up live status."""
+    from types import SimpleNamespace
+    from app.services.messenger import extract_ticket_code
+
+    assert extract_ticket_code("xem giúp mình phiếu dn-202701-h9me nhé") == "DN-202701-H9ME"
+    assert extract_ticket_code("xin chào") is None
+
+    mock_send = AsyncMock(return_value=True)
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.send_facebook_message", mock_send)
+
+    fake_incident = SimpleNamespace(
+        ticket_code="DN-202701-H9ME",
+        status="TRIAGED",
+        title="Ngập úng: Nước ngập sâu trên đường",
+        address_text="Đường Võ Nguyên Giáp, Ngũ Hành Sơn, Đà Nẵng",
+        district="Ngũ Hành Sơn",
+        assigned_department=SimpleNamespace(name="Công ty Thoát nước"),
+        sla_due_at=datetime(2027, 1, 2, 6, 52, tzinfo=timezone.utc),
+    )
+
+    async def fake_execute(_stmt):
+        return SimpleNamespace(scalar_one_or_none=lambda: fake_incident)
+
+    monkeypatch.setattr(mock_db_session, "execute", fake_execute)
+
+    payload = {
+        "object": "page",
+        "entry": [
+            {
+                "id": "page_id_101",
+                "messaging": [
+                    {
+                        "sender": {"id": "psid_track"},
+                        "recipient": {"id": "page_id_101"},
+                        "message": {"mid": "mid_track_1", "text": "DN-202701-H9ME"},
+                    }
+                ],
+            }
+        ],
+    }
+    res = await client.post("/api/v1/webhooks/facebook", json=payload)
+    assert res.status_code == 200
+    msg_sent = mock_send.await_args.args[1]
+    assert "DN-202701-H9ME" in msg_sent
+    assert "Đã phân loại" in msg_sent
+    assert "Công ty Thoát nước" in msg_sent
+    assert mock_send.await_args.kwargs["quick_replies"][0] == (
+        "Cập nhật lại",
+        "TRACK:DN-202701-H9ME",
+    )
+
+
+@pytest.mark.asyncio
+async def test_send_facebook_message_supports_buttons_and_quick_replies() -> None:
+    """Verify Graph API payload includes button template and quick_replies."""
+    from app.services.messenger import send_facebook_message
+
+    captured: dict[str, object] = {}
+
+    class FakeClient:
+        async def post(self, url, json=None, params=None):
+            captured["url"] = url
+            captured["json"] = json
+            return httpx.Response(200, json={"message_id": "mid_ok"})
+
+    ok = await send_facebook_message(
+        "psid_btn",
+        "Đã tiếp nhận phiếu DN-202701-ABCD",
+        page_token="tok_test",
+        client=FakeClient(),  # type: ignore[arg-type]
+        buttons=[{"type": "postback", "title": "Xem tiến độ", "payload": "TRACK:DN-202701-ABCD"}],
+        quick_replies=[("Báo sự cố mới", "REPORT_NEW")],
+    )
+    assert ok is True
+    body = captured["json"]
+    assert isinstance(body, dict)
+    msg = body["message"]
+    assert msg["attachment"]["type"] == "template"
+    assert msg["attachment"]["payload"]["template_type"] == "button"
+    assert msg["attachment"]["payload"]["buttons"][0]["payload"] == "TRACK:DN-202701-ABCD"
+    assert msg["quick_replies"][0] == {
+        "content_type": "text",
+        "title": "Báo sự cố mới",
+        "payload": "REPORT_NEW",
+    }
 

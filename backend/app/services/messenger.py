@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
 import math
+import os
 import re
 import urllib.parse
 import httpx
@@ -105,9 +106,13 @@ async def send_facebook_message(
     text: str,
     page_token: str | None = None,
     client: httpx.AsyncClient | None = None,
+    *,
+    quick_replies: list[tuple[str, str]] | None = None,
+    buttons: list[dict[str, str]] | None = None,
 ) -> bool:
     """Send a response message to a Facebook Messenger user via Meta Send API.
 
+    Supports plain text, optional Quick Replies, and optional Button Template (1-3 buttons).
     Returns True if the message was successfully dispatched (status 200), False otherwise.
     Never raises an unhandled exception to prevent crashing the webhook pipeline.
     """
@@ -119,10 +124,34 @@ async def send_facebook_message(
         )
         return False
 
+    if buttons:
+        message_body: dict[str, object] = {
+            "attachment": {
+                "type": "template",
+                "payload": {
+                    "template_type": "button",
+                    "text": text[:640],
+                    "buttons": buttons[:3],
+                },
+            }
+        }
+    else:
+        message_body = {"text": text}
+
+    if quick_replies:
+        message_body["quick_replies"] = [
+            {
+                "content_type": "text",
+                "title": title[:20],
+                "payload": payload,
+            }
+            for title, payload in quick_replies[:13]
+        ]
+
     url = "https://graph.facebook.com/v21.0/me/messages"
     payload = {
         "recipient": {"id": psid},
-        "message": {"text": text},
+        "message": message_body,
         "messaging_type": "RESPONSE",
     }
     params = {"access_token": token}
@@ -282,3 +311,121 @@ def extract_coordinates_from_text(text: str) -> tuple[float, float] | None:
             return coords
 
     return None
+
+
+async def configure_messenger_profile(
+    page_token: str | None = None,
+    client: httpx.AsyncClient | None = None,
+) -> tuple[bool, str]:
+    """Configure Get Started button, greeting text, and Persistent Menu via Meta Graph API."""
+    token = page_token or settings.FACEBOOK_PAGE_ACCESS_TOKEN
+    if not token:
+        return False, "FACEBOOK_PAGE_ACCESS_TOKEN is not configured."
+
+    url = "https://graph.facebook.com/v21.0/me/messenger_profile"
+    body = {
+        "get_started": {"payload": "GET_STARTED"},
+        "greeting": [
+            {
+                "locale": "default",
+                "text": (
+                    "Chào mừng bạn đến với Tổng đài Sự cố Đô thị Đà Nẵng. "
+                    "Gửi ảnh hiện trường & vị trí để báo cáo nhanh trong 30 giây!"
+                ),
+            }
+        ],
+        "persistent_menu": [
+            {
+                "locale": "default",
+                "composer_input_disabled": False,
+                "call_to_actions": [
+                    {
+                        "type": "postback",
+                        "title": "Báo sự cố mới",
+                        "payload": "REPORT_NEW",
+                    },
+                    {
+                        "type": "postback",
+                        "title": "Tra cứu mã phiếu",
+                        "payload": "TRACK_TICKET",
+                    },
+                    {
+                        "type": "postback",
+                        "title": "Hướng dẫn gửi vị trí",
+                        "payload": "GUIDE_LOCATION",
+                    },
+                ],
+            }
+        ],
+    }
+    params = {"access_token": token}
+
+    try:
+        if client is not None:
+            response = await client.post(url, json=body, params=params)
+        else:
+            async with httpx.AsyncClient(timeout=15.0) as internal_client:
+                response = await internal_client.post(url, json=body, params=params)
+
+        if response.status_code == 200:
+            return True, response.text
+        return False, f"HTTP {response.status_code}: {response.text}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+_TICKET_CODE_RE = re.compile(r"\b(DN-\d{6}-[A-Z0-9]{4})\b", re.IGNORECASE)
+
+
+def extract_ticket_code(text: str | None) -> str | None:
+    """Extract a Da Nang ticket code (DN-YYYYMM-XXXX) from free-form Messenger text."""
+    if not text:
+        return None
+    match = _TICKET_CODE_RE.search(text.strip())
+    return match.group(1).upper() if match else None
+
+
+async def reverse_geocode_danang(
+    lat: float,
+    lng: float,
+    fallback_district: str | None = None,
+) -> str:
+    """Reverse geocode (lat, lng) to a readable Da Nang street address with safe fallback."""
+    fallback = (
+        f"{fallback_district}, Đà Nẵng"
+        if fallback_district
+        else f"Đà Nẵng (GPS: {lat:.5f}, {lng:.5f})"
+    )
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return fallback
+
+    goong_key = (settings.GOONG_API_KEY or "").strip()
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            if goong_key and not goong_key.lower().startswith("your_"):
+                res = await client.get(
+                    "https://rsapi.goong.io/Geocode",
+                    params={"latlng": f"{lat},{lng}", "api_key": goong_key},
+                )
+                if res.status_code == 200:
+                    results = res.json().get("results") or []
+                    if results and isinstance(results[0].get("formatted_address"), str):
+                        addr = results[0]["formatted_address"].strip()
+                        if addr:
+                            return addr
+
+            nom_res = await client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"format": "jsonv2", "lat": f"{lat:.6f}", "lon": f"{lng:.6f}", "accept-language": "vi"},
+                headers={"User-Agent": "danang-urban-incident-platform/1.0"},
+            )
+            if nom_res.status_code == 200:
+                data = nom_res.json()
+                display = data.get("display_name")
+                if isinstance(display, str) and display.strip():
+                    parts = [p.strip() for p in display.split(",") if p.strip()]
+                    return ", ".join(parts[:4])
+    except Exception as exc:
+        logger.warning("Reverse geocoding failed for (%s, %s): %s", lat, lng, exc)
+
+    return fallback
