@@ -595,26 +595,27 @@ export default function CommandCenterScreen() {
             </section>
 
             {/* Cột 3: kiểm duyệt */}
-            <div className="flex w-[380px] shrink-0 flex-col gap-4 overflow-y-auto">
+            <div className="flex min-h-0 w-[400px] shrink-0 flex-col gap-3">
               {!cur && !booting ? (
                 <section className="flex flex-1 items-center justify-center rounded-card bg-card p-6 shadow-card">
                   <EmptyState icon={CheckCircle2} tone="done" text="Đã xử lý hết" />
                 </section>
               ) : (
                 <>
-                  <section className="shrink-0 rounded-card bg-card p-2 shadow-card">
-                    <EvidenceUploadCard
-                      state={photoState}
-                      imageUrl={cur?._t.imageUrl}
-                      height={220}
-                      onChoose={
-                        cur?.badPhoto ? () => cur && setFixed((f) => [...f, cur.id]) : undefined
-                      }
-                    />
-                  </section>
+                  <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+                    <section className="shrink-0 rounded-card bg-card p-2 shadow-card">
+                      <EvidenceUploadCard
+                        state={photoState}
+                        imageUrl={cur?._t.imageUrl}
+                        height={184}
+                        onChoose={
+                          cur?.badPhoto ? () => cur && setFixed((f) => [...f, cur.id]) : undefined
+                        }
+                      />
+                    </section>
 
-                  <section
-                    className="relative overflow-hidden rounded-card p-5 text-white shadow-card transition hover:-translate-y-0.5"
+                    <section
+                      className="relative shrink-0 overflow-hidden rounded-card p-5 text-white shadow-card transition hover:-translate-y-0.5"
                     style={{
                       background:
                         'radial-gradient(120% 140% at 100% 100%, rgba(229,37,27,0.6) 0%, rgba(229,37,27,0) 60%), #111111',
@@ -693,56 +694,69 @@ export default function CommandCenterScreen() {
                     )}
                   </section>
 
-                  <section className="rounded-card bg-card p-4 shadow-card">
+                  <section className="shrink-0 rounded-card bg-card p-4 shadow-card">
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-2 text-[14px] font-semibold">
                         <FileText size={16} {...ic} className="text-ink" />
                         Thông tin phản ánh
                       </span>
-                      <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-muted tabular-nums">
-                        {cur.id}
-                      </span>
-                    </div>
-                    <p className="mt-2.5 text-[13px] leading-relaxed text-ink">
-                      {activeDetail?.description || cur.title}
-                    </p>
-                    <div className="mt-3 flex items-center justify-between gap-2 rounded-tile bg-surface px-3 py-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <Phone size={14} {...ic} className="shrink-0 text-muted" />
-                        {activeDetail?.citizen_contact ? (
-                          <a
-                            href={`tel:${activeDetail.citizen_contact}`}
-                            className="truncate text-[13px] font-semibold text-ink tabular-nums hover:underline"
-                          >
-                            {activeDetail.citizen_contact}
-                          </a>
-                        ) : (
-                          <span className="text-[12px] text-muted">
-                            {activeDetail ? 'Không đính kèm số điện thoại' : 'Đang tải thông tin liên hệ…'}
-                          </span>
-                        )}
-                      </div>
-                      {activeDetail?.citizen_contact && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!activeDetail.citizen_contact) return
-                            void navigator.clipboard
-                              ?.writeText(activeDetail.citizen_contact)
-                              .then(() => show('info', 'Đã sao chép số điện thoại'))
-                              .catch(() => show('error', 'Không thể sao chép số điện thoại'))
-                          }}
-                          aria-label="Sao chép số điện thoại"
-                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-card px-2.5 text-[11px] font-semibold text-ink shadow-card transition hover:bg-ink hover:text-white"
-                        >
-                          <Copy size={12} {...ic} />
-                          Chép
-                        </button>
+                      {cur ? (
+                        <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-muted tabular-nums">
+                          {cur.id}
+                        </span>
+                      ) : (
+                        <Skeleton className="h-5 w-24 rounded-full" />
                       )}
                     </div>
+                    {booting || !cur ? (
+                      <div className="mt-2.5 space-y-2">
+                        <Skeleton className="h-4 w-full rounded-full" />
+                        <Skeleton className="h-4 w-3/4 rounded-full" />
+                      </div>
+                    ) : (
+                      <>
+                        <p className="mt-2.5 text-[13px] leading-relaxed text-ink">
+                          {activeDetail?.description || cur.title}
+                        </p>
+                        <div className="mt-3 flex items-center justify-between gap-2 rounded-tile bg-surface px-3 py-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Phone size={14} {...ic} className="shrink-0 text-muted" />
+                            {activeDetail?.citizen_contact ? (
+                              <a
+                                href={`tel:${activeDetail.citizen_contact}`}
+                                className="truncate text-[13px] font-semibold text-ink tabular-nums hover:underline"
+                              >
+                                {activeDetail.citizen_contact}
+                              </a>
+                            ) : (
+                              <span className="text-[12px] text-muted">
+                                {activeDetail ? 'Không đính kèm số điện thoại' : 'Đang tải thông tin liên hệ…'}
+                              </span>
+                            )}
+                          </div>
+                          {activeDetail?.citizen_contact && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!activeDetail.citizen_contact) return
+                                void navigator.clipboard
+                                  ?.writeText(activeDetail.citizen_contact)
+                                  .then(() => show('info', 'Đã sao chép số điện thoại'))
+                                  .catch(() => show('error', 'Không thể sao chép số điện thoại'))
+                              }}
+                              aria-label="Sao chép số điện thoại"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-card px-2.5 text-[11px] font-semibold text-ink shadow-card transition hover:bg-ink hover:text-white"
+                            >
+                              <Copy size={12} {...ic} />
+                              Chép
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </section>
 
-                  <section className="rounded-card bg-card p-4 shadow-card">
+                  <section className="shrink-0 rounded-card bg-card p-4 shadow-card">
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-2 text-[14px] font-semibold">
                         {trust?.trust_level === 'LOW' ? (
@@ -809,9 +823,10 @@ export default function CommandCenterScreen() {
                       </div>
                     )}
                   </section>
+                  </div>
 
                   {rejectOpen && (
-                    <section className="animate-rise space-y-2 rounded-card bg-card p-3.5 shadow-card ring-1 ring-urgent/40">
+                    <section className="shrink-0 animate-rise space-y-2 rounded-card bg-card p-3.5 shadow-card ring-1 ring-urgent/40">
                       <InputField
                         kind="textarea"
                         height={64}
@@ -845,7 +860,7 @@ export default function CommandCenterScreen() {
                     </section>
                   )}
 
-                  <div className="mt-auto grid grid-cols-2 gap-3">
+                  <div className="grid shrink-0 grid-cols-2 gap-3">
                     <Button
                       variant="secondary"
                       size="lg"
