@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Crosshair, MapPin, RefreshCw, Sparkles, Users, Wrench, X } from 'lucide-react'
+import { ChevronDown, Crosshair, MapPin, RefreshCw, Search, Sparkles, Users, Wrench, X } from 'lucide-react'
 import { Button, cn, ic } from '../components/primitives'
 import GoongBentoMap from '../components/GoongBentoMap'
 import {
@@ -12,14 +12,16 @@ import {
   type ApiIncidentOut,
 } from '../lib/backend-api'
 import DispatcherShell, { type ToastState } from './DispatcherShell'
+import { fetchOsrmRoute, type OsrmRouteResult } from './technicianData'
 
 type Status = 'idle' | 'moving' | 'working'
 type UnitFilter = 'all' | 'specialist' | 'district' | 'idle'
+type TicketStatusFilter = 'ALL' | 'TRIAGED' | 'ASSIGNED' | 'IN_PROGRESS' | 'REOPENED'
 
 const meta: Record<Status, { label: string; dot: string }> = {
   idle: { label: 'Rảnh', dot: 'bg-done' },
   moving: { label: 'Di chuyển', dot: 'bg-high' },
-  working: { label: 'Thi công', dot: 'bg-ink' },
+  working: { label: 'Thi công', dot: 'bg-accent' },
 }
 
 const incidentStatusMeta: Record<string, { label: string; cls: string }> = {
@@ -36,6 +38,13 @@ const priorityMeta: Record<ApiIncidentOut['priority'], { label: string; cls: str
   HIGH: { label: 'Cao', cls: 'bg-high/15 text-high' },
   EMERGENCY: { label: 'Khẩn cấp', cls: 'bg-accent text-white' },
 }
+
+const TICKET_FILTER_OPTIONS: Array<{ id: TicketStatusFilter; label: string }> = [
+  { id: 'ALL', label: 'Tất cả' },
+  { id: 'TRIAGED', label: 'Chờ điều động' },
+  { id: 'ASSIGNED', label: 'Đã giao' },
+  { id: 'IN_PROGRESS', label: 'Đang xử lý' },
+]
 
 const CATEGORY_SPECIALIST_MAP: Record<string, string> = {
   ROAD_DAMAGE: 'SGTVT_DN',
@@ -78,17 +87,28 @@ function matchDistrictCode(district: string | null): string | null {
   return null
 }
 
+function isUnitActivelyAssigned(incident: ApiIncidentOut | null, unit: ApiFieldUnitOut): boolean {
+  if (!incident) return false
+  return (
+    ['ASSIGNED', 'IN_PROGRESS'].includes(incident.status) &&
+    incident.assigned_department_code === unit.code
+  )
+}
+
 export default function FieldUnitsScreen() {
   const [units, setUnits] = useState<ApiFieldUnitOut[]>([])
   const [incidents, setIncidents] = useState<ApiIncidentOut[]>([])
   const [selectedIncidentId, setSelectedIncidentId] = useState<string>('')
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [ticketQuery, setTicketQuery] = useState('')
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<TicketStatusFilter>('ALL')
   const [filter, setFilter] = useState<UnitFilter>('all')
   const [loading, setLoading] = useState(true)
   const [dispatchingId, setDispatchingId] = useState<string | null>(null)
   const [suggest, setSuggest] = useState(false)
   const [sel, setSel] = useState<string | null>(null)
   const [assignedUnitId, setAssignedUnitId] = useState<string | null>(null)
+  const [routeState, setRouteState] = useState<{ key: string; route: OsrmRouteResult } | null>(null)
   const [toast, setToast] = useState<ToastState>(null)
   const pickerRef = useRef<HTMLDivElement | null>(null)
 
@@ -97,12 +117,17 @@ export default function FieldUnitsScreen() {
     setTimeout(() => setToast(null), 2800)
   }, [])
 
+  const closePicker = useCallback(() => {
+    setPickerOpen(false)
+    setTicketQuery('')
+  }, [])
+
   const loadData = useCallback(async () => {
     setLoading(true)
     try {
       const [unitList, incPage] = await Promise.all([
         apiListFieldUnits(),
-        apiListIncidents({ page: 1, page_size: 30 }),
+        apiListIncidents({ page: 1, page_size: 100 }),
       ])
       setUnits(unitList)
       const actionable = incPage.items.filter((i) =>
@@ -133,11 +158,11 @@ export default function FieldUnitsScreen() {
     if (!pickerOpen) return
     const onPointerDown = (ev: MouseEvent) => {
       if (pickerRef.current && !pickerRef.current.contains(ev.target as Node)) {
-        setPickerOpen(false)
+        closePicker()
       }
     }
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setPickerOpen(false)
+      if (ev.key === 'Escape') closePicker()
     }
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -145,12 +170,26 @@ export default function FieldUnitsScreen() {
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [pickerOpen])
+  }, [pickerOpen, closePicker])
 
   const activeIncident = useMemo(
     () => incidents.find((i) => i.id === selectedIncidentId) ?? incidents[0] ?? null,
     [incidents, selectedIncidentId],
   )
+
+  const filteredIncidents = useMemo(() => {
+    const q = ticketQuery.toLowerCase().trim()
+    return incidents.filter((inc) => {
+      if (ticketStatusFilter !== 'ALL' && inc.status !== ticketStatusFilter) {
+        return false
+      }
+      if (!q) return true
+      const haystack = [inc.ticket_code, inc.title, inc.district ?? '', inc.address_text ?? '']
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(q)
+    })
+  }, [incidents, ticketQuery, ticketStatusFilter])
 
   const incidentLngLat = useMemo<[number, number]>(
     () => (activeIncident ? [activeIncident.longitude, activeIncident.latitude] : DEFAULT_CENTER),
@@ -218,7 +257,7 @@ export default function FieldUnitsScreen() {
 
   const assignedUnit = useMemo(() => {
     if (assignedUnitId) return units.find((u) => u.id === assignedUnitId) ?? null
-    if (activeIncident?.assigned_department_code) {
+    if (activeIncident && ['ASSIGNED', 'IN_PROGRESS'].includes(activeIncident.status)) {
       return units.find((u) => u.code === activeIncident.assigned_department_code) ?? null
     }
     return null
@@ -239,6 +278,27 @@ export default function FieldUnitsScreen() {
     if (suggest) return recommendation.unit
     return null
   }, [assignedUnitId, units, suggest, recommendation.unit])
+
+  const routeKey =
+    focusedUnit && activeIncident
+      ? `${focusedUnit.id}:${focusedUnit.lng.toFixed(5)},${focusedUnit.lat.toFixed(5)}->${incidentLngLat[0].toFixed(5)},${incidentLngLat[1].toFixed(5)}`
+      : null
+
+  useEffect(() => {
+    if (!routeKey || !focusedUnit || !activeIncident) return
+    let active = true
+    void fetchOsrmRoute(
+      { lng: focusedUnit.lng, lat: focusedUnit.lat },
+      { lng: incidentLngLat[0], lat: incidentLngLat[1] },
+    ).then((result) => {
+      if (active) setRouteState({ key: routeKey, route: result })
+    })
+    return () => {
+      active = false
+    }
+  }, [routeKey, focusedUnit, activeIncident, incidentLngLat])
+
+  const activeRoute = routeKey && routeState?.key === routeKey ? routeState.route : null
 
   const focusLabel = useMemo(() => {
     if (!focusedUnit) return ''
@@ -314,6 +374,11 @@ export default function FieldUnitsScreen() {
     { id: 'idle', label: 'Rảnh', count: counts.idle },
   ]
 
+  const routeDistanceKm = activeRoute ? activeRoute.distanceKm : focusedUnit ? dist(focusedUnit) : 0
+  const routeEtaMin = activeRoute
+    ? activeRoute.durationMin
+    : Math.max(3, Math.round(routeDistanceKm * 3))
+
   return (
     <DispatcherShell
       title="Điều động đội"
@@ -382,11 +447,7 @@ export default function FieldUnitsScreen() {
             onSelectFieldUnit={(id) => {
               setSel((prev) => (prev === id ? null : id))
             }}
-            dispatchRoute={
-              focusedUnit && activeIncident
-                ? { from: [focusedUnit.lng, focusedUnit.lat], to: incidentLngLat }
-                : null
-            }
+            route={activeRoute?.points}
           />
           <div className="absolute bottom-4 left-4 z-10 flex gap-3 rounded-full bg-card px-4 py-2 shadow-card">
             {(Object.keys(meta) as Status[]).map((s) => (
@@ -397,13 +458,22 @@ export default function FieldUnitsScreen() {
             ))}
           </div>
           {focusedUnit && (
-            <div className="absolute top-4 left-4 z-10 flex max-w-[380px] animate-rise items-center gap-3 rounded-card bg-ink p-4 text-white shadow-card">
+            <div className="absolute top-4 left-4 z-10 flex max-w-[390px] animate-rise items-center gap-3 rounded-card bg-ink p-4 text-white shadow-card">
               <Crosshair size={20} className="shrink-0 text-done" {...ic} />
               <div className="min-w-0">
                 <p className="text-[11px] font-medium text-white/70">{focusLabel}</p>
                 <p className="truncate text-[14px] font-semibold">{focusedUnit.name}</p>
-                <p className="mt-0.5 text-[12px] text-white/80 tabular-nums">
-                  {dist(focusedUnit).toFixed(1)} km · ~{Math.max(3, Math.round(dist(focusedUnit) * 3))} phút di chuyển
+                <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-white/80 tabular-nums">
+                  <span>
+                    {routeDistanceKm.toFixed(1)} km · ~{routeEtaMin} phút
+                  </span>
+                  {activeRoute?.isLiveRoad ? (
+                    <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white">
+                      Theo đường đi
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-white/60">· Đang tính lộ trình…</span>
+                  )}
                 </p>
               </div>
             </div>
@@ -415,7 +485,9 @@ export default function FieldUnitsScreen() {
             <div ref={pickerRef} className="relative shrink-0 rounded-card bg-card p-3 shadow-card">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] font-semibold text-muted">Phiếu cần điều động</span>
-                <span className="text-[11px] font-medium text-muted">{incidents.length} phiếu</span>
+                <span className="text-[11px] font-medium text-muted tabular-nums">
+                  {incidents.length} phiếu
+                </span>
               </div>
               <button
                 type="button"
@@ -463,49 +535,116 @@ export default function FieldUnitsScreen() {
               </button>
 
               {pickerOpen && (
-                <div className="absolute right-3 left-3 z-30 mt-1.5 max-h-72 overflow-y-auto rounded-card border border-line bg-card p-1.5 shadow-card">
-                  {incidents.map((inc) => {
-                    const selected = inc.id === activeIncident.id
-                    return (
-                      <button
-                        key={inc.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedIncidentId(inc.id)
-                          setAssignedUnitId(null)
-                          setSel(null)
-                          setPickerOpen(false)
-                        }}
-                        className={cn(
-                          'w-full rounded-tile p-2.5 text-left transition',
-                          selected ? 'bg-ink text-white' : 'hover:bg-surface',
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12px] font-bold tabular-nums">{inc.ticket_code}</span>
-                          <span
-                            className={cn(
-                              'rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                              selected
-                                ? 'bg-white/20 text-white'
-                                : (incidentStatusMeta[inc.status]?.cls ?? 'bg-surface text-muted'),
-                            )}
-                          >
-                            {incidentStatusMeta[inc.status]?.label ?? inc.status}
-                          </span>
-                        </div>
-                        <p className="mt-1 line-clamp-2 text-[12px] font-medium">{inc.title}</p>
-                        <p
+                <div className="absolute right-0 left-0 z-30 mt-2 overflow-hidden rounded-card bg-card shadow-xl ring-1 ring-black/10">
+                  <div className="space-y-2 bg-card p-2.5 pb-2 shadow-[0_1px_0_rgba(0,0,0,0.06)]">
+                    <div className="flex items-center gap-2 rounded-tile bg-surface px-2.5 py-2">
+                      <Search size={14} className="shrink-0 text-muted" {...ic} />
+                      <input
+                        type="text"
+                        autoFocus
+                        value={ticketQuery}
+                        onChange={(e) => setTicketQuery(e.target.value)}
+                        placeholder="Tìm mã phiếu, tiêu đề, quận…"
+                        className="w-full bg-transparent text-[12px] font-medium text-ink outline-none placeholder:text-muted"
+                      />
+                      {ticketQuery && (
+                        <button
+                          type="button"
+                          aria-label="Xóa từ khóa tìm kiếm"
+                          onClick={() => setTicketQuery('')}
+                          className="shrink-0 text-muted hover:text-ink"
+                        >
+                          <X size={13} {...ic} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {TICKET_FILTER_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setTicketStatusFilter(opt.id)}
                           className={cn(
-                            'mt-0.5 truncate text-[11px]',
-                            selected ? 'text-white/75' : 'text-muted',
+                            'rounded-full px-2.5 py-1 text-[10px] font-semibold transition',
+                            ticketStatusFilter === opt.id
+                              ? 'bg-ink text-white'
+                              : 'bg-surface text-muted hover:text-ink',
                           )}
                         >
-                          {inc.district || inc.address_text}
-                        </p>
-                      </button>
-                    )
-                  })}
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="max-h-72 overflow-y-auto p-1.5">
+                    {filteredIncidents.length === 0 ? (
+                      <p className="px-3 py-6 text-center text-[12px] text-muted">
+                        Không tìm thấy phiếu phù hợp.
+                      </p>
+                    ) : (
+                      filteredIncidents.map((inc) => {
+                        const selected = inc.id === activeIncident.id
+                        return (
+                          <button
+                            key={inc.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedIncidentId(inc.id)
+                              setAssignedUnitId(null)
+                              setSel(null)
+                              closePicker()
+                            }}
+                            className={cn(
+                              'w-full rounded-tile p-2.5 text-left transition',
+                              selected ? 'bg-ink text-white' : 'hover:bg-surface',
+                            )}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="text-[12px] font-bold tabular-nums">{inc.ticket_code}</span>
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className={cn(
+                                    'rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                                    selected
+                                      ? 'bg-white/20 text-white'
+                                      : (incidentStatusMeta[inc.status]?.cls ?? 'bg-surface text-muted'),
+                                  )}
+                                >
+                                  {incidentStatusMeta[inc.status]?.label ?? inc.status}
+                                </span>
+                                <span
+                                  className={cn(
+                                    'rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                                    selected
+                                      ? 'bg-white/15 text-white/90'
+                                      : (priorityMeta[inc.priority]?.cls ?? 'bg-surface text-muted'),
+                                  )}
+                                >
+                                  {priorityMeta[inc.priority]?.label ?? inc.priority}
+                                </span>
+                              </div>
+                            </div>
+                            <p className="mt-1 line-clamp-2 text-[12px] font-medium leading-snug">
+                              {inc.title}
+                            </p>
+                            <p
+                              className={cn(
+                                'mt-0.5 truncate text-[11px]',
+                                selected ? 'text-white/75' : 'text-muted',
+                              )}
+                            >
+                              {inc.address_text || inc.district || 'Đà Nẵng'}
+                            </p>
+                          </button>
+                        )
+                      })
+                    )}
+                  </div>
+
+                  <div className="bg-surface/70 px-3 py-1.5 text-right text-[11px] font-medium text-muted tabular-nums">
+                    Hiển thị {filteredIncidents.length} / {incidents.length} phiếu
+                  </div>
                 </div>
               )}
             </div>
@@ -544,7 +683,7 @@ export default function FieldUnitsScreen() {
             </span>
           </div>
 
-          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-1">
             {loading && units.length === 0 ? (
               <div className="rounded-card bg-card p-4 text-[13px] text-muted shadow-card">
                 Đang tải dữ liệu đội hiện trường…
@@ -557,9 +696,7 @@ export default function FieldUnitsScreen() {
               visibleUnits.map((u) => {
                 const isRec = recommendation.unit?.id === u.id
                 const isSel = sel === u.id
-                const isAssigned =
-                  assignedUnitId === u.id ||
-                  activeIncident?.assigned_department_code === u.code
+                const isAssigned = assignedUnitId === u.id || isUnitActivelyAssigned(activeIncident, u)
                 const busy = dispatchingId === u.id
                 const isDistrict = isDistrictGov(u)
                 return (

@@ -186,27 +186,20 @@ function haversineKm(a: { lng: number; lat: number }, b: { lng: number; lat: num
   return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s))
 }
 
-export async function fetchOsrmRoute(
+const OSRM_ROUTE_CACHE = new Map<string, OsrmRouteResult>()
+
+async function queryOsrm(
   from: { lng: number; lat: number },
   to: { lng: number; lat: number },
-): Promise<OsrmRouteResult> {
-  const directKm = haversineKm(from, to)
-  const fallback: OsrmRouteResult = {
-    points: [
-      { x: 0, y: 0, lng: from.lng, lat: from.lat },
-      { x: 0, y: 0, lng: to.lng, lat: to.lat },
-    ],
-    distanceKm: +directKm.toFixed(1),
-    durationMin: Math.max(3, Math.round(directKm * 3.5)),
-    isLiveRoad: false,
-  }
-  if (typeof window === 'undefined') return fallback
+  overview: 'full' | 'simplified',
+  fallback: OsrmRouteResult,
+): Promise<OsrmRouteResult | null> {
   const ctrl = new AbortController()
-  const timer = window.setTimeout(() => ctrl.abort(), 4500)
+  const timer = window.setTimeout(() => ctrl.abort(), 8000)
   try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${from.lng.toFixed(6)},${from.lat.toFixed(6)};${to.lng.toFixed(6)},${to.lat.toFixed(6)}?overview=full&geometries=geojson`
+    const url = `https://router.project-osrm.org/route/v1/driving/${from.lng.toFixed(6)},${from.lat.toFixed(6)};${to.lng.toFixed(6)},${to.lat.toFixed(6)}?overview=${overview}&geometries=geojson`
     const res = await fetch(url, { signal: ctrl.signal })
-    if (!res.ok) return fallback
+    if (!res.ok) return null
     const data = (await res.json()) as {
       routes?: Array<{
         distance?: number
@@ -227,9 +220,44 @@ export async function fetchOsrmRoute(
       }
     }
   } catch {
-    // fall back to straight line
+    return null
   } finally {
     window.clearTimeout(timer)
   }
+  return null
+}
+
+export async function fetchOsrmRoute(
+  from: { lng: number; lat: number },
+  to: { lng: number; lat: number },
+): Promise<OsrmRouteResult> {
+  const directKm = haversineKm(from, to)
+  const fallback: OsrmRouteResult = {
+    points: [
+      { x: 0, y: 0, lng: from.lng, lat: from.lat },
+      { x: 0, y: 0, lng: to.lng, lat: to.lat },
+    ],
+    distanceKm: +directKm.toFixed(1),
+    durationMin: Math.max(3, Math.round(directKm * 3.5)),
+    isLiveRoad: false,
+  }
+  if (typeof window === 'undefined') return fallback
+
+  const cacheKey = `${from.lng.toFixed(4)},${from.lat.toFixed(4)}->${to.lng.toFixed(4)},${to.lat.toFixed(4)}`
+  const cached = OSRM_ROUTE_CACHE.get(cacheKey)
+  if (cached) return cached
+
+  const fullRoute = await queryOsrm(from, to, 'full', fallback)
+  if (fullRoute) {
+    OSRM_ROUTE_CACHE.set(cacheKey, fullRoute)
+    return fullRoute
+  }
+
+  const simplifiedRoute = await queryOsrm(from, to, 'simplified', fallback)
+  if (simplifiedRoute) {
+    OSRM_ROUTE_CACHE.set(cacheKey, simplifiedRoute)
+    return simplifiedRoute
+  }
+
   return fallback
 }
