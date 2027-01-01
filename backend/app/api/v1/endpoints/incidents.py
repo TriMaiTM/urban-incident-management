@@ -1469,6 +1469,11 @@ async def update_incident_status(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Chỉ có thể chuyển sang 'IN_PROGRESS' khi sự cố đang ở trạng thái 'ASSIGNED' hoặc 'REOPENED' (trạng thái hiện tại: '{incident.status}').",
             )
+        if not bool(getattr(current_user, "is_on_shift", False)):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bạn đang ở trạng thái nghỉ ca. Vui lòng bật ca trực (Trực ban) trước khi nhận hoặc hoàn thành xử lý sự cố.",
+            )
         if incident.assigned_technician_id is None:
             incident.assigned_technician_id = current_user.id
             incident.assigned_technician = current_user
@@ -1478,6 +1483,11 @@ async def update_incident_status(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Chỉ có thể chuyển sang 'RESOLVED' khi sự cố đang ở trạng thái 'IN_PROGRESS' (trạng thái hiện tại: '{incident.status}').",
+            )
+        if not bool(getattr(current_user, "is_on_shift", False)):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bạn đang ở trạng thái nghỉ ca. Vui lòng bật ca trực (Trực ban) trước khi nhận hoặc hoàn thành xử lý sự cố.",
             )
 
         # Require a NEW AFTER_PROOF if the ticket was ever REOPENED

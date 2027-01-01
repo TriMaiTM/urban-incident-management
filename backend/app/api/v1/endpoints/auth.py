@@ -11,6 +11,7 @@ from app.api.deps import get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_access_token, get_password_hash, verify_password
+from app.models.incident import Incident
 from app.models.user import User
 from app.schemas.auth import (
     GoogleLoginIn,
@@ -330,6 +331,19 @@ async def update_my_shift(
     current_user: User = Depends(require_roles(["TECHNICIAN", "DISPATCHER", "ADMIN"])),
 ) -> UserOut:
     """Lưu trạng thái nhận ca/kết thúc ca trực thật vào PostgreSQL để IOC theo dõi."""
+    if not body.is_on_shift and current_user.role == "TECHNICIAN":
+        active_res = await db.execute(
+            select(func.count(Incident.id)).where(
+                Incident.assigned_technician_id == current_user.id,
+                Incident.status == "IN_PROGRESS",
+            )
+        )
+        if int(active_res.scalar_one() or 0) > 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bạn đang xử lý sự cố (IN_PROGRESS). Vui lòng hoàn thành nghiệm thu hoặc trả phiếu về IOC trước khi kết thúc ca.",
+            )
+
     current_user.is_on_shift = body.is_on_shift
     current_user.shift_started_at = datetime.now(timezone.utc) if body.is_on_shift else None
     db.add(current_user)

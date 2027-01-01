@@ -21,7 +21,7 @@ import {
   type TechAuditPlan,
 } from './technicianData'
 import { getTicket, hydrateTicketDetail, upsertBackendIncident, useTicketVersion } from '../data/tickets'
-import { apiUpdateIncidentStatus } from '../lib/backend-api'
+import { apiGetMe, apiUpdateIncidentStatus, apiUpdateShift, getStoredUser } from '../lib/backend-api'
 
 function LiveClockBadge({ initialRemaining, frozen }: { initialRemaining: number; frozen?: boolean }) {
   const [elapsed, setElapsed] = useState(0)
@@ -48,6 +48,8 @@ export default function TaskDetailScreen({ id }: { id: string }) {
   const [loading, setLoading] = useState(true)
   const [toast, setToast] = useState<null | { kind: 'success' | 'error' | 'info'; text: string }>(null)
   const [actionBusy, setActionBusy] = useState(false)
+  const [onShift, setOnShift] = useState(() => Boolean(getStoredUser()?.is_on_shift))
+  const [shiftBusy, setShiftBusy] = useState(false)
   const [returnOpen, setReturnOpen] = useState(false)
   const [returnReason, setReturnReason] = useState('')
   const p = plan[task?.kind ?? 'road']
@@ -68,6 +70,18 @@ export default function TaskDetailScreen({ id }: { id: string }) {
   useEffect(() => {
     const t = setTimeout(() => setLoading(false), 600)
     return () => clearTimeout(t)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    apiGetMe()
+      .then((me) => {
+        if (active) setOnShift(Boolean(me.is_on_shift))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
   }, [])
 
   useEffect(() => {
@@ -157,8 +171,21 @@ export default function TaskDetailScreen({ id }: { id: string }) {
     setToast({ kind, text })
     setTimeout(() => setToast(null), 2800)
   }
+  const enableShiftNow = async () => {
+    if (shiftBusy) return
+    setShiftBusy(true)
+    try {
+      const updated = await apiUpdateShift(true)
+      setOnShift(Boolean(updated.is_on_shift))
+      showToast('success', 'Đã bật ca trực. Bạn có thể bắt đầu xử lý ngay.')
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Không thể bật ca trực lúc này.')
+    } finally {
+      setShiftBusy(false)
+    }
+  }
   const start = async () => {
-    if (actionBusy) return
+    if (actionBusy || !onShift) return
     setActionBusy(true)
     try {
       const updated = await apiUpdateIncidentStatus(task.id, {
@@ -541,6 +568,16 @@ export default function TaskDetailScreen({ id }: { id: string }) {
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-2 bg-gradient-to-t from-page via-page/90 to-transparent p-4 pt-8 md:pl-[80px]">
+        {!onShift && !task.finished && (
+          <div className="flex w-full max-w-[560px] animate-rise items-center justify-between gap-3 rounded-card bg-high/15 px-4 py-2.5 text-ink shadow-card ring-1 ring-high/40">
+            <span className="text-[12px] font-semibold">
+              Bạn đang nghỉ ca — hãy bật ca trực để nhận và xử lý phiếu.
+            </span>
+            <Button size="sm" loading={shiftBusy} disabled={shiftBusy} onClick={() => void enableShiftNow()}>
+              Bật ca trực ngay
+            </Button>
+          </div>
+        )}
         {returnOpen && canReturn && (
           <div className="w-full max-w-[560px] animate-rise space-y-2 rounded-card bg-card p-3 shadow-card ring-1 ring-urgent/40">
             <input
@@ -570,10 +607,19 @@ export default function TaskDetailScreen({ id }: { id: string }) {
                   <span className="relative flex size-3"><span className="absolute inset-0 animate-pulse-soft rounded-full bg-white" /><span className="relative size-3 rounded-full bg-white" /></span>
                   Đang xử lý · Có mặt {arrived}
                 </span>
-                <Button variant="subtle" icon={Check} onClick={() => { window.location.href = `/technician/tasks/${task.id}/resolve` }}>Nghiệm thu</Button>
+                <Button
+                  variant="subtle"
+                  icon={Check}
+                  disabled={!onShift}
+                  onClick={() => {
+                    window.location.href = `/technician/tasks/${task.id}/resolve`
+                  }}
+                >
+                  Nghiệm thu
+                </Button>
               </div>
             ) : (
-              <Button size="lg" icon={Play} loading={actionBusy} disabled={loading || task.finished || actionBusy} onClick={() => void start()}>
+              <Button size="lg" icon={Play} loading={actionBusy} disabled={loading || task.finished || actionBusy || !onShift} onClick={() => void start()}>
                 <span className={cn('text-[16px]')}>Bắt đầu xử lý</span>
               </Button>
             )}

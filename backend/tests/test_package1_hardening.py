@@ -140,6 +140,7 @@ async def test_update_shift_persists_state():
     mock_db.add = MagicMock()
     mock_db.commit = AsyncMock()
     mock_db.refresh = AsyncMock()
+    mock_db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: 0))
 
     app.dependency_overrides[get_db] = lambda: mock_db
     app.dependency_overrides[get_current_user] = lambda: tech
@@ -156,6 +157,13 @@ async def test_update_shift_persists_state():
             assert res_off.status_code == 200
             assert res_off.json()["is_on_shift"] is False
             assert res_off.json()["shift_started_at"] is None
+
+            # Holding an active IN_PROGRESS ticket blocks clocking out
+            tech.is_on_shift = True
+            mock_db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: 1))
+            res_blocked = await client.patch("/api/v1/auth/shift", json={"is_on_shift": False})
+            assert res_blocked.status_code == 400
+            assert "IN_PROGRESS" in res_blocked.json()["detail"]
     finally:
         app.dependency_overrides.clear()
 
@@ -252,6 +260,7 @@ async def test_technician_return_to_ioc_requires_note_and_clears_assignee():
         role="TECHNICIAN",
         department_id=dept_id,
         is_locked=False,
+        is_on_shift=True,
         created_at=datetime.now(timezone.utc),
     )
     inc = _fake_incident(status="IN_PROGRESS", assigned_dept_id=dept_id, assigned_tech_id=tech.id)
@@ -300,6 +309,7 @@ async def test_reopened_incident_requires_new_after_proof_and_blocks_original_ha
         role="TECHNICIAN",
         department_id=dept_id,
         is_locked=False,
+        is_on_shift=True,
         created_at=datetime.now(timezone.utc),
     )
     old_time = datetime.now(timezone.utc) - timedelta(hours=2)

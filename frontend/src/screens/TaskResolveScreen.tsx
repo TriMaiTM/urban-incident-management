@@ -27,7 +27,7 @@ import {
   upsertBackendIncident,
   useTicketVersion,
 } from '../data/tickets'
-import { apiUpdateIncidentStatus, getStoredUser } from '../lib/backend-api'
+import { apiGetMe, apiUpdateIncidentStatus, apiUpdateShift, getStoredUser } from '../lib/backend-api'
 
 type Photo = 'empty' | 'done'
 const STEPS = ['Ảnh', 'Biên bản', 'Gửi']
@@ -64,6 +64,8 @@ export default function TaskResolveScreen({ id }: { id: string }) {
   const [hydratedVer, setHydratedVer] = useState(0)
   const [note, setNote] = useState('Đã hoàn tất khắc phục và mở lại lưu thông')
   const [sending, setSending] = useState(false)
+  const [onShift, setOnShift] = useState(() => Boolean(getStoredUser()?.is_on_shift))
+  const [shiftBusy, setShiftBusy] = useState(false)
   const [sent, setSent] = useState(false)
   const [copied, setCopied] = useState(false)
   const [proofFile, setProofFile] = useState<File | null>(null)
@@ -77,6 +79,18 @@ export default function TaskResolveScreen({ id }: { id: string }) {
   useEffect(() => {
     const t = window.setInterval(() => setNowMs(Date.now()), 30_000)
     return () => window.clearInterval(t)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    apiGetMe()
+      .then((me) => {
+        if (active) setOnShift(Boolean(me.is_on_shift))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
   }, [])
 
   useEffect(() => {
@@ -164,7 +178,21 @@ export default function TaskResolveScreen({ id }: { id: string }) {
   const gpsOk = meters !== null && meters < GPS_THRESHOLD_M
   const photoReady = photo === 'done' && Boolean(proofFile)
   const formReady = measure.trim() !== '' && material.trim() !== ''
-  const ready = photoReady && techCoords !== null && formReady
+  const ready = photoReady && techCoords !== null && formReady && onShift
+
+  const enableShiftNow = async () => {
+    if (shiftBusy) return
+    setShiftBusy(true)
+    try {
+      const updated = await apiUpdateShift(true)
+      setOnShift(Boolean(updated.is_on_shift))
+      showToast('success', 'Đã bật ca trực. Bạn có thể gửi biên bản nghiệm thu.')
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Không thể bật ca trực lúc này.')
+    } finally {
+      setShiftBusy(false)
+    }
+  }
 
   const elapsedMinutes = Math.max(
     1,
@@ -409,6 +437,17 @@ export default function TaskResolveScreen({ id }: { id: string }) {
             </div>
             <StatusPill level={sent ? 'done' : task.level} />
           </header>
+
+          {!onShift && !sent && (
+            <div className="mb-4 flex animate-rise flex-wrap items-center justify-between gap-3 rounded-card bg-high/15 px-4 py-3 text-ink shadow-card ring-1 ring-high/40">
+              <span className="text-[13px] font-semibold">
+                Bạn đang ở trạng thái nghỉ ca — bật ca trực để gửi biên bản nghiệm thu.
+              </span>
+              <Button size="sm" loading={shiftBusy} disabled={shiftBusy} onClick={() => void enableShiftNow()}>
+                Bật ca trực ngay
+              </Button>
+            </div>
+          )}
 
           {sent ? (
             successBody

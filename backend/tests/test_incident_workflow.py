@@ -49,6 +49,7 @@ def _make_mock_user(
         role=role,
         full_name=full_name,
         auth_provider="LOCAL",
+        is_on_shift=(role == "TECHNICIAN"),
     )
     return user
 
@@ -2427,6 +2428,45 @@ async def test_assign_rejects_off_shift_technician_but_allows_department_queue(
     assert r_dept.json()["status"] == "ASSIGNED"
     assert r_dept.json()["assigned_department_id"] == str(dept.id)
     assert r_dept.json()["assigned_technician_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_off_shift_technician_cannot_start_or_resolve(
+    client: httpx.AsyncClient, mock_session: MockWorkflowSession
+):
+    """Off-shift technician gets 400 when attempting IN_PROGRESS or RESOLVED."""
+    dept = Department(id=uuid4(), code="CTN_DN", name="Cty Thoát nước", level="UTILITY_COMPANY")
+    off_tech = _make_mock_user(role="TECHNICIAN", email="tech_status_off@danang.gov.vn")
+    off_tech.department_id = dept.id
+    off_tech.is_on_shift = False
+
+    inc_assigned = _make_mock_incident(ticket_code="DN-202701-OFF1", status="ASSIGNED")
+    inc_assigned.assigned_department_id = dept.id
+    inc_assigned.assigned_technician_id = None
+
+    inc_prog = _make_mock_incident(ticket_code="DN-202701-OFF2", status="IN_PROGRESS")
+    inc_prog.assigned_department_id = dept.id
+    inc_prog.assigned_technician_id = off_tech.id
+
+    mock_session.seed(dept, off_tech, inc_assigned, inc_prog)
+    app.dependency_overrides[get_current_user] = lambda: off_tech
+
+    r_start = await client.patch(
+        f"/api/v1/incidents/{inc_assigned.ticket_code}/status",
+        data={"to_status": "IN_PROGRESS", "note": "Thử nhận khi nghỉ ca"},
+    )
+    assert r_start.status_code == 400
+    assert "nghỉ ca" in r_start.json()["detail"]
+    assert inc_assigned.status == "ASSIGNED"
+    assert inc_assigned.assigned_technician_id is None
+
+    r_resolve = await client.patch(
+        f"/api/v1/incidents/{inc_prog.ticket_code}/status",
+        data={"to_status": "RESOLVED", "note": "Thử nghiệm thu khi nghỉ ca"},
+    )
+    assert r_resolve.status_code == 400
+    assert "nghỉ ca" in r_resolve.json()["detail"]
+    assert inc_prog.status == "IN_PROGRESS"
 
 
 
