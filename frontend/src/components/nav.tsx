@@ -36,6 +36,7 @@ import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import Link from 'next/link'
 import { Avatar, Button, IconChip, StatusPill, cn, ic } from './primitives'
 import { AUTH_CHANGE_EVENT, type ApiUserOut, getStoredUser } from '../lib/backend-api'
+import { getTickets, useTicketVersion } from '../data/tickets'
 
 type Icon = ComponentType<LucideProps>
 const items: { icon: Icon; label: string }[] = [
@@ -216,8 +217,13 @@ const adminItems: NavItem[] = [
 ]
 const roleItems: Record<Role, NavItem[]> = { citizen: citizenItems, dispatcher: dispatcherItems, technician: technicianItems, admin: adminItems }
 function LinkNav({ role, mode }: { role: Role; mode: 'rail' | 'tabbar' }) {
+  const version = useTicketVersion()
   const items = roleItems[role]
   const cur = pathNow()
+  const pendingVerifyCount =
+    role === 'dispatcher'
+      ? (void version, getTickets().filter((t) => t.status === 'RESOLVED').length)
+      : 0
   if (mode === 'tabbar')
     return (
       <nav className="flex w-[390px] max-w-full items-center justify-around rounded-card bg-card p-2 shadow-card">
@@ -231,12 +237,21 @@ function LinkNav({ role, mode }: { role: Role; mode: 'rail' | 'tabbar' }) {
     )
   return (
     <nav className="flex w-16 flex-col items-center gap-2 rounded-card bg-surface p-2">
-      {items.map((it) => (
-        <a key={it.path} href={it.path} aria-label={it.label} className={cn('group relative flex size-12 items-center justify-center rounded-tile transition', it.match(cur) ? 'bg-ink text-white' : 'text-muted hover:bg-card hover:text-ink')}>
-          <it.icon size={20} {...ic} />
-          <span role="tooltip" className="pointer-events-none absolute top-1/2 left-full z-[100] ml-3 -translate-y-1/2 translate-x-1 rounded-tile bg-card px-4 py-2.5 text-[14px] font-medium whitespace-nowrap text-ink opacity-0 shadow-[0_8px_32px_rgba(0,0,0,0.14)] ring-1 ring-black/5 transition duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100">{it.label}</span>
-        </a>
-      ))}
+      {items.map((it) => {
+        const showVerifyDot = it.path === '/dispatcher/verify' && pendingVerifyCount > 0
+        return (
+          <a key={it.path} href={it.path} aria-label={it.label} className={cn('group relative flex size-12 items-center justify-center rounded-tile transition', it.match(cur) ? 'bg-ink text-white' : 'text-muted hover:bg-card hover:text-ink')}>
+            <it.icon size={20} {...ic} />
+            {showVerifyDot && (
+              <span
+                aria-label={`${pendingVerifyCount} phiếu chờ nghiệm thu`}
+                className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-surface"
+              />
+            )}
+            <span role="tooltip" className="pointer-events-none absolute top-1/2 left-full z-[100] ml-3 -translate-y-1/2 translate-x-1 rounded-tile bg-card px-4 py-2.5 text-[14px] font-medium whitespace-nowrap text-ink opacity-0 shadow-[0_8px_32px_rgba(0,0,0,0.14)] ring-1 ring-black/5 transition duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100">{it.label}</span>
+          </a>
+        )
+      })}
     </nav>
   )
 }

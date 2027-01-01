@@ -421,6 +421,11 @@ export async function syncTicketsFromBackend(): Promise<void> {
       const mapped = mapApiIncidentToTicket(item)
       const prev = prevMap.get(mapped.id)
       if (prev) {
+        mapped.at = { ...mapped.at, ...prev.at }
+        if (item.resolved_at) {
+          const newResolved = new Date(item.resolved_at).getTime()
+          if (newResolved) mapped.at.RESOLVED = newResolved
+        }
         mapped.afterImageUrl = mapped.afterImageUrl ?? prev.afterImageUrl
         mapped.imageUrl = mapped.imageUrl ?? prev.imageUrl
         mapped.ktv = mapped.ktv ?? prev.ktv
@@ -434,8 +439,8 @@ export async function syncTicketsFromBackend(): Promise<void> {
       }
       liveTicketsById.set(mapped.id, mapped)
       if (
-        ['RESOLVED', 'CONFIRMED', 'CLOSED', 'REOPENED'].includes(mapped.status) &&
-        !mapped.afterImageUrl &&
+        ['IN_PROGRESS', 'RESOLVED', 'CONFIRMED', 'CLOSED', 'REOPENED'].includes(mapped.status) &&
+        (!mapped.afterImageUrl || !mapped.at.IN_PROGRESS) &&
         !hydratingDetails.has(mapped.id)
       ) {
         needDetailHydration.push(mapped.id)

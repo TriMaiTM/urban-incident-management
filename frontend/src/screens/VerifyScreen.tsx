@@ -36,7 +36,6 @@ import {
   gpsDeviation,
   hydrateTicketDetail,
   isInitialBackendSyncDone,
-  shortHash,
   upsertBackendIncident,
   useTicketVersion,
   type Ticket,
@@ -61,9 +60,9 @@ type Case = {
   material: string
   trafficNote: string
   ktvName: string
+  unit: string
   time: string
   minutes: number
-  hash: string
   onTime: boolean
   imageUrl?: string
   afterImageUrl?: string
@@ -139,9 +138,9 @@ const buildCases = (): Case[] =>
         material: parsed.material,
         trafficNote: parsed.trafficNote,
         ktvName: t.ktv || 'Kỹ thuật viên hiện trường',
+        unit: t.unit,
         time: `${clock(start)} – ${clock(end)}`,
         minutes: Math.max(1, Math.round((end - start) / 60000)),
-        hash: shortHash(t.hash),
         onTime: end <= deadlineOf(t),
         imageUrl: t.imageUrl,
         afterImageUrl: t.afterImageUrl,
@@ -160,9 +159,9 @@ const emptyCase: Case = {
   material: '',
   trafficNote: '',
   ktvName: 'Kỹ thuật viên hiện trường',
+  unit: '',
   time: '',
   minutes: 0,
-  hash: '',
   onTime: true,
 }
 
@@ -374,9 +373,12 @@ export default function VerifyScreen() {
               <div className="mt-auto flex items-center gap-2.5 rounded-tile bg-surface p-2.5 text-[12px] text-muted">
                 <Avatar name={c.ktvName} size={32} />
                 <span className="min-w-0 truncate">
-                  {c.ktvName}
+                  <span className="font-semibold text-ink">{c.ktvName}</span>
                   <br />
-                  SHA256 <span className="font-semibold text-ink tabular-nums">{c.hash}</span>
+                  {c.unit ? `${c.unit} · ` : ''}Nộp lúc{' '}
+                  <span className="font-semibold text-ink tabular-nums">
+                    {c.time.split('–')[1]?.trim() || '--:--'}
+                  </span>
                 </span>
               </div>
             </div>

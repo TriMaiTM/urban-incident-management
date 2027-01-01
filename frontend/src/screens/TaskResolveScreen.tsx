@@ -23,7 +23,6 @@ import {
   getTicket,
   hydrateTicketDetail,
   isInitialBackendSyncDone,
-  shortHash,
   upsertBackendIncident,
   useTicketVersion,
 } from '../data/tickets'
@@ -42,7 +41,6 @@ export default function TaskResolveScreen({ id }: { id: string }) {
   const task = getTask(id)
   const tk = getTicket(id)
   const syncDone = isInitialBackendSyncDone()
-  const hash = task ? shortHash(task.hash) : ''
   const p = task ? plan[task.kind] : plan.road
   const userName = getStoredUser()?.full_name || 'Kỹ thuật viên'
 
@@ -273,7 +271,7 @@ export default function TaskResolveScreen({ id }: { id: string }) {
     <div className="flex items-center gap-2 text-[12px] text-muted">
       <Avatar name={userName} size={24} />
       <span className="min-w-0 truncate">
-        {userName} · SHA256 <span className="font-semibold text-ink tabular-nums">{hash || '…'}</span>
+        <span className="font-semibold text-ink">{userName}</span> · {tk?.unit || 'Đơn vị xử lý'}
       </span>
     </div>
   )
