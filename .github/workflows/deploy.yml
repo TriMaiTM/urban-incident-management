@@ -114,8 +114,7 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          # Strip .git and non-frontend folders in the ephemeral CI workspace so:
-          # 1. Collaborator commits (e.g. TriMaiTM) are not blocked by Vercel Hobby author checks.
-          # 2. Large backend assets (e.g. privacy_yolov8n.onnx) are not uploaded to Vercel.
-          rm -rf .git backend docs ml
+          # Strip .git metadata so Vercel Hobby attributes the deploy to the VERCEL_TOKEN owner
+          # instead of blocking commits authored by collaborators (TEAM_ACCESS_REQUIRED).
+          rm -rf .git
           npx --yes vercel@latest deploy --prod --yes --token="$VERCEL_TOKEN"
