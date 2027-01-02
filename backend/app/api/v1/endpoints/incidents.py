@@ -409,6 +409,43 @@ async def process_incident_ai_triage(
         if incident.assigned_department_id is None and matched_dept is not None:
             incident.assigned_department_id = matched_dept.id
 
+        # Enrich generic Messenger titles/descriptions with AI Vision summary
+        raw_summary = ai_res.get("summary_vi")
+        if (
+            incident.title == "Phản ánh qua Facebook Messenger"
+            and isinstance(raw_summary, str)
+            and raw_summary.strip()
+        ):
+            clean_summary = raw_summary.strip()
+            cat_label_map = {
+                "FLOODING": "Ngập úng",
+                "ROAD_DAMAGE": "Hư hỏng đường",
+                "FALLEN_TREE": "Cây đổ",
+                "GARBAGE": "Rác thải",
+                "STREETLIGHT": "Đèn đường",
+                "OTHER": "Sự cố đô thị",
+            }
+            resolved_cat_code = (
+                getattr(matched_cat, "code", None)
+                or ai_res.get("category_code")
+                or "OTHER"
+            )
+            cat_short = cat_label_map.get(str(resolved_cat_code), "Sự cố đô thị")
+            if len(clean_summary) <= 90:
+                summary_short = clean_summary
+            else:
+                sliced = clean_summary[:90]
+                last_space = sliced.rfind(" ")
+                summary_short = (
+                    f"{(sliced[:last_space] if last_space > 54 else sliced).rstrip()}…"
+                )
+            incident.title = f"{cat_short}: {summary_short}"
+            if (
+                incident.description
+                == "Phản ánh hiện trường sự cố đô thị qua kênh Facebook Messenger"
+            ):
+                incident.description = clean_summary
+
         merged_raw: dict[str, object] = dict(ai_res)
         extra_boxes = merged_raw.pop("privacy_boxes", None)
         if isinstance(extra_boxes, list) and extra_boxes:

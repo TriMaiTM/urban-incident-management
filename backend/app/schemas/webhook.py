@@ -34,11 +34,29 @@ class FacebookAttachment(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
+class FacebookQuickReply(BaseModel):
+    """Quick reply payload attached to an inbound Messenger message."""
+
+    payload: str = Field(..., description="Payload quick reply")
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class FacebookPostback(BaseModel):
+    """Postback event triggered from Get Started, Persistent Menu, or Button Template."""
+
+    title: str | None = Field(None, description="Nhãn nút đã bấm")
+    payload: str = Field(..., description="Payload định danh hành động")
+
+    model_config = ConfigDict(extra="ignore")
+
+
 class FacebookMessage(BaseModel):
     """Inbound message content from Facebook Messenger."""
 
     mid: str = Field(..., description="Mã định danh tin nhắn")
     text: str | None = Field(None, description="Nội dung văn bản")
+    quick_reply: FacebookQuickReply | None = Field(None, description="Quick reply người dùng đã chọn")
     attachments: list[FacebookAttachment] | None = Field(None, description="Danh sách tập tin/vị trí đính kèm")
 
     model_config = ConfigDict(extra="ignore")
@@ -59,6 +77,7 @@ class FacebookMessagingItem(BaseModel):
     recipient: FacebookParticipant
     timestamp: int | None = None
     message: FacebookMessage | None = None
+    postback: FacebookPostback | None = None
 
     model_config = ConfigDict(extra="ignore")
 
