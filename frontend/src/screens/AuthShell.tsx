@@ -2,7 +2,8 @@
 
 import type { ReactNode } from 'react'
 import Link from 'next/link'
-import { AlertCircle, CheckCircle2, Loader2, MapPin } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
+import { CivicSpotLockup } from '../components/BrandLogo'
 import { Toast, cn, ic } from '../components/primitives'
 
 export const phoneOk = (v: string) => /^0\d{9}$/.test(v.replace(/\s/g, ''))
@@ -27,11 +28,8 @@ export function AuthShell({
       <div className="mx-auto grid min-h-[calc(100vh-32px)] max-w-[1440px] gap-4 md:grid-cols-2">
         <main className="flex items-center justify-center rounded-card bg-card p-6 shadow-card md:p-12">
           <div className="animate-rise w-full max-w-[400px]">
-            <Link href="/" className="mb-8 flex items-center gap-2 text-[16px] font-bold md:hidden">
-              <span className="flex size-8 items-center justify-center rounded-full bg-ink text-white">
-                <MapPin size={16} {...ic} />
-              </span>
-              Urbana
+            <Link href="/" aria-label="CivicSpot" className="mb-8 inline-flex items-center md:hidden">
+              <CivicSpotLockup size="sm" variant="light" />
             </Link>
             {children}
           </div>
@@ -39,11 +37,8 @@ export function AuthShell({
         <aside className="relative hidden overflow-hidden rounded-card bg-ink p-10 text-white shadow-card md:sticky md:top-4 md:flex md:h-[calc(100vh-32px)] md:flex-col md:justify-between">
           <div className="pointer-events-none absolute -right-32 -bottom-40 size-[560px] rounded-full bg-accent opacity-90 blur-[90px]" />
           <div className="pointer-events-none absolute -bottom-10 -left-24 size-[300px] rounded-full bg-accent/40 blur-[80px]" />
-          <Link href="/" className="relative flex items-center gap-3 text-[24px] font-bold">
-            <span className="flex size-12 items-center justify-center rounded-full bg-accent">
-              <MapPin size={22} {...ic} />
-            </span>
-            Urbana
+          <Link href="/" aria-label="CivicSpot" className="relative inline-flex items-center">
+            <CivicSpotLockup size="lg" variant="dark" />
           </Link>
           <div className="relative">
             <h2 className="max-w-[460px] text-[48px] leading-[1.1] font-bold">{headline}</h2>

@@ -1,6 +1,8 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import Link from 'next/link'
+import { CivicSpotLockup } from './BrandLogo'
 
 const INK = '#111111', RED = '#e5251b', G1 = '#d4d4d8', G2 = '#9ca3af', G3 = '#f4f4f5'
 
@@ -102,6 +104,9 @@ export default function ExceptionShell({ art: a, title, sub, children, actions }
   return (
     <div className="flex min-h-screen items-center justify-center bg-page p-4">
       <main className="animate-rise w-full max-w-[560px] rounded-card bg-card p-6 text-center shadow-card md:p-10">
+        <Link href="/" aria-label="CivicSpot" className="mb-4 inline-flex items-center justify-center">
+          <CivicSpotLockup size="sm" variant="light" />
+        </Link>
         <svg viewBox="0 0 360 200" className="mx-auto h-auto w-full max-w-[360px]" role="img" aria-hidden>{art[a]}</svg>
         <h1 className="mt-6 text-[24px] leading-tight font-bold">{title}</h1>
         <p className="mt-2 text-[14px] text-muted">{sub}</p>

@@ -2,7 +2,8 @@
 
 import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { Check, Copy, Download, MapPin, Play } from 'lucide-react'
+import { Check, Copy, Download, Play } from 'lucide-react'
+import { CivicSpotLockup } from '../components/BrandLogo'
 import { Button, Dropdown, Skeleton, cn, ic } from '../components/primitives'
 import { InputField } from '../components/data'
 import { zoneSeed, zonesGeoJson } from './ZonesScreen'
@@ -127,7 +128,7 @@ export default function Open311Screen() {
       <div className="mx-auto w-full max-w-[1440px] p-4">
         <header className="animate-rise mb-4 flex items-end justify-between">
           <div>
-            <Link href="/" className="mb-3 inline-flex items-center gap-2 text-[14px] font-bold"><span className="flex size-8 items-center justify-center rounded-full bg-ink text-white"><MapPin size={16} {...ic} /></span>Urbana · Developers</Link>
+            <Link href="/" aria-label="CivicSpot Developers" className="mb-3 inline-flex items-center"><CivicSpotLockup size="sm" variant="light" suffix="Developers" /></Link>
             <h1 className="text-[24px] font-bold">Open311 API</h1>
             <p className="mt-1 text-[12px] text-muted">Dữ liệu phản ánh đô thị mở của thành phố Đà Nẵng, chuẩn GeoReport v2</p>
           </div>
