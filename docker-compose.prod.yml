@@ -1,0 +1,82 @@
+# Production Docker Compose for ZerkCloud NAT VPS (1.71 GB RAM) + Cloudflare Tunnel
+# Architecture (Option A - Hybrid):
+#   - Frontend: Vercel (https://civicspot.cloud)
+#   - Backend + PostGIS + Cloudflare Tunnel: VPS (https://api.civicspot.cloud)
+#
+# Usage on VPS:
+#   cp backend/.env.example backend/.env  # then set APP_ENV=production, DEBUG=False, real secrets & TUNNEL_TOKEN
+#   docker compose -f docker-compose.prod.yml up -d --build
+
+services:
+  db:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: civicspot_db
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=60
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-urban_incidents}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: civicspot_backend
+    restart: unless-stopped
+    command: >
+      uvicorn app.main:app
+      --host 0.0.0.0
+      --port 8000
+      --workers 2
+      --proxy-headers
+      --forwarded-allow-ips="*"
+    env_file:
+      - ./backend/.env
+    environment:
+      - POSTGRES_SERVER=db
+      - POSTGRES_PORT=5432
+    volumes:
+      - backend_uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/v1/ping || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    mem_limit: 900m
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: civicspot_tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared:/etc/cloudflared:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 128m
+
+volumes:
+  postgres_data:
+  backend_uploads:

@@ -98,6 +98,7 @@ pgdata/
 
 # --- Uploads & Media Files ---
 backend/uploads/
+cloudflared/
 backend/media/
 uploads/
 media/
