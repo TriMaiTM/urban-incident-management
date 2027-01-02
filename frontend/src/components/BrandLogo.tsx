@@ -15,11 +15,12 @@ export function CivicSpotIcon({
   className?: string
 }) {
   const primary = variant === 'dark' ? '#FFFFFF' : '#0F172A'
+  const width = Math.round((size * 84) / 98)
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 120 120"
-      width={size}
+      viewBox="18 10 84 98"
+      width={width}
       height={size}
       fill="none"
       role="img"
@@ -50,11 +51,11 @@ export function CivicSpotWordmark({
   className?: string
 }) {
   const primary = variant === 'dark' ? '#FFFFFF' : '#0F172A'
-  const width = Math.round((height * 280) / 72)
+  const width = Math.round((height * 204) / 48)
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 280 72"
+      viewBox="0 12 204 48"
       width={width}
       height={height}
       fill="none"
@@ -64,7 +65,7 @@ export function CivicSpotWordmark({
     >
       <text
         x="0"
-        y="52"
+        y="49"
         textAnchor="start"
         fontFamily="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif"
         fontSize="46"
@@ -85,9 +86,9 @@ export function CivicSpotWordmark({
 }
 
 const LOCKUP_DIMENSIONS: Record<BrandSize, { icon: number; wordmark: number; gap: string }> = {
-  sm: { icon: 28, wordmark: 22, gap: 'gap-2' },
-  md: { icon: 34, wordmark: 26, gap: 'gap-2.5' },
-  lg: { icon: 44, wordmark: 34, gap: 'gap-3' },
+  sm: { icon: 30, wordmark: 22, gap: 'gap-1.5' },
+  md: { icon: 52, wordmark: 38, gap: 'gap-2' },
+  lg: { icon: 64, wordmark: 46, gap: 'gap-2.5' },
 }
 
 export function CivicSpotLockup({
@@ -105,7 +106,7 @@ export function CivicSpotLockup({
   return (
     <span className={cn('inline-flex items-center', dims.gap, className)}>
       <CivicSpotIcon size={dims.icon} variant={variant} />
-      <CivicSpotWordmark height={dims.wordmark} variant={variant} className="-ml-0.5" />
+      <CivicSpotWordmark height={dims.wordmark} variant={variant} />
       {suffix && (
         <>
           <span

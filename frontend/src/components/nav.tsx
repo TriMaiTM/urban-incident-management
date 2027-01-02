@@ -95,8 +95,12 @@ export function TopPillNav(_: { active?: number }) {
   const pill = 'flex items-center rounded-full bg-card p-2 shadow-card'
   return (
     <div className="flex items-center justify-between gap-3">
-      <Link href="/" aria-label="CivicSpot Đà Nẵng" className={cn(pill, 'py-1.5 pr-4 pl-2.5')}>
-        <CivicSpotLockup size="sm" variant="light" />
+      <Link
+        href="/"
+        aria-label="CivicSpot Đà Nẵng"
+        className="inline-flex items-center px-1 transition hover:opacity-90 drop-shadow-[0_1px_6px_rgba(255,255,255,0.85)]"
+      >
+        <CivicSpotLockup size="md" variant="light" />
       </Link>
       <nav className={cn(pill, 'gap-1')}>
         {citizenItems.filter((t) => t !== profileItem).map((t) => (
