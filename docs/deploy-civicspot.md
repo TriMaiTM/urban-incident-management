@@ -148,6 +148,35 @@ chmod +x /opt/backups/backup_db.sh
 
 ---
 
+## Bước 6 — Tự động Deploy (CI/CD) bằng GitHub Actions
+
+File workflow đã tạo sẵn tại [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml):
+- Tự nhận diện thư mục thay đổi: sửa `backend/` chỉ deploy VPS, sửa `frontend/` chỉ deploy Vercel, sửa cả hai thì chạy song song.
+- Hỗ trợ bấm deploy thủ công trong tab **Actions → Auto Deploy → Run workflow**.
+
+### Thêm 7 Secrets vào GitHub (`Settings → Secrets and variables → Actions → New repository secret`)
+
+| Secret Name | Cách lấy |
+| :--- | :--- |
+| `VPS_HOST` | `103.127.196.145` |
+| `VPS_PORT` | `25324` |
+| `VPS_USER` | `root` |
+| `VPS_SSH_KEY` | Tạo cặp khóa SSH chuyên dùng cho CI trên VPS (xem lệnh bên dưới), copy toàn bộ **Private Key** |
+| `VERCEL_TOKEN` | Vercel → **Account Settings → Tokens → Create Token** |
+| `VERCEL_ORG_ID` | Trong Vercel Team/Account Settings (ID dạng `team_...` hoặc xem trong `.vercel/project.json`) |
+| `VERCEL_PROJECT_ID` | Trong Vercel Project → **Settings → General → Project ID** (`prj_...`) |
+
+### Lệnh tạo SSH Deploy Key trên VPS (chạy 1 lần)
+```bash
+ssh-keygen -t ed25519 -C "github-actions-civicspot" -f ~/.ssh/gha_deploy -N ""
+cat ~/.ssh/gha_deploy.pub >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+cat ~/.ssh/gha_deploy
+```
+*(Copy toàn bộ output từ `-----BEGIN OPENSSH PRIVATE KEY-----` đến `-----END OPENSSH PRIVATE KEY-----` dán vào secret `VPS_SSH_KEY`).*
+
+---
+
 ## Checklist Kiểm Tra Sau Khi Lên Sóng
 - [ ] `https://api.civicspot.cloud/api/v1/ping` trả `200 OK`
 - [ ] `https://civicspot.cloud` mở trên điện thoại 4G: bản đồ Goong rõ nét, xin quyền GPS & Camera hoạt động qua HTTPS
