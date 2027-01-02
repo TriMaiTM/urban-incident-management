@@ -2088,6 +2088,31 @@
         }
       }
     },
+    "/api/v1/rewards/tiers": {
+      "get": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "Danh sách mốc điểm & danh hiệu Công dân số",
+        "operationId": "get_reward_tiers_api_v1_rewards_tiers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TierConfigOut"
+                  },
+                  "type": "array",
+                  "title": "Response Get Reward Tiers Api V1 Rewards Tiers Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/rewards/catalog": {
       "get": {
         "tags": [
@@ -2203,7 +2228,7 @@
         "tags": [
           "Citizen Rewards & Leaderboard"
         ],
-        "summary": "Xem điểm vinh danh, điểm khả dụng, danh hiệu và lịch sử đổi thưởng cá nhân",
+        "summary": "Xem điểm vinh danh, điểm khả dụng, danh hiệu và ví quà cá nhân",
         "operationId": "get_my_rewards_api_v1_rewards_me_get",
         "responses": {
           "200": {
@@ -2268,6 +2293,542 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/api/v1/rewards/redemptions/{redemption_id}/use": {
+      "post": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "Công dân tự xác nhận đã sử dụng voucher tại quầy đối tác",
+        "operationId": "use_my_voucher_api_v1_rewards_redemptions__redemption_id__use_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "redemption_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Redemption Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RedemptionUseIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewardRedemptionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rewards/admin/catalog": {
+      "get": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "[Admin] Xem toàn bộ danh mục phần thưởng (bao gồm đã ẩn)",
+        "operationId": "admin_list_catalog_api_v1_rewards_admin_catalog_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RewardCatalogItemOut"
+                  },
+                  "type": "array",
+                  "title": "Response Admin List Catalog Api V1 Rewards Admin Catalog Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "[Admin] Thêm phần thưởng mới",
+        "operationId": "admin_create_catalog_item_api_v1_rewards_admin_catalog_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RewardCatalogCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewardCatalogItemOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/rewards/admin/catalog/{item_id}": {
+      "patch": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "[Admin] Cập nhật thông tin phần thưởng",
+        "operationId": "admin_update_catalog_item_api_v1_rewards_admin_catalog__item_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RewardCatalogUpdateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewardCatalogItemOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "[Admin] Xóa phần thưởng khỏi danh mục",
+        "operationId": "admin_delete_catalog_item_api_v1_rewards_admin_catalog__item_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rewards/admin/upload-image": {
+      "post": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "[Admin] Tải ảnh minh họa phần thưởng lên máy chủ",
+        "operationId": "admin_upload_reward_image_api_v1_rewards_admin_upload_image_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_admin_upload_reward_image_api_v1_rewards_admin_upload_image_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Admin Upload Reward Image Api V1 Rewards Admin Upload Image Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/rewards/admin/tiers": {
+      "put": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "[Admin] Cập nhật cấu hình mốc điểm & danh hiệu Công dân số",
+        "operationId": "admin_update_tiers_api_v1_rewards_admin_tiers_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiersUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TierConfigOut"
+                  },
+                  "type": "array",
+                  "title": "Response Admin Update Tiers Api V1 Rewards Admin Tiers Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/rewards/admin/redemptions": {
+      "get": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "[Admin] Danh sách toàn bộ mã phần thưởng đã đổi",
+        "operationId": "admin_list_redemptions_api_v1_rewards_admin_redemptions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RewardRedemptionOut"
+                  },
+                  "title": "Response Admin List Redemptions Api V1 Rewards Admin Redemptions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rewards/admin/redemptions/lookup": {
+      "get": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "[Admin] Tra cứu nhanh một mã voucher tại quầy",
+        "operationId": "admin_lookup_redemption_api_v1_rewards_admin_redemptions_lookup_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "voucher_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 4,
+              "maxLength": 64,
+              "title": "Voucher Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewardRedemptionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rewards/admin/redemptions/{redemption_id}/verify-use": {
+      "post": {
+        "tags": [
+          "Citizen Rewards & Leaderboard"
+        ],
+        "summary": "[Admin] Xác nhận đã trao quà / sử dụng mã voucher tại quầy",
+        "operationId": "admin_verify_use_redemption_api_v1_rewards_admin_redemptions__redemption_id__verify_use_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "redemption_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Redemption Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RedemptionUseIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewardRedemptionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/audit-logs": {
@@ -2508,7 +3069,7 @@
           "Webhooks"
         ],
         "summary": "Tiếp nhận sự kiện từ Facebook Messenger Webhook",
-        "description": "Xử lý sự kiện tin nhắn, ảnh, và tọa độ từ Facebook Messenger.",
+        "description": "Xử lý sự kiện tin nhắn, postback, quick reply, ảnh, và tọa độ từ Facebook Messenger.",
         "operationId": "handle_facebook_webhook_api_v1_webhooks_facebook_post",
         "requestBody": {
           "required": true,
@@ -3099,6 +3660,20 @@
         "title": "AuditLogListOut",
         "description": "Paginated response for system-wide audit logs."
       },
+      "Body_admin_upload_reward_image_api_v1_rewards_admin_upload_image_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_admin_upload_reward_image_api_v1_rewards_admin_upload_image_post"
+      },
       "Body_analyze_incident_image_api_v1_incidents_analyze_image_post": {
         "properties": {
           "image": {
@@ -3423,6 +3998,22 @@
             "type": "integer",
             "title": "Min Points"
           },
+          "badge_color": {
+            "type": "string",
+            "title": "Badge Color",
+            "default": "#111111"
+          },
+          "perks": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Perks"
+          },
           "next_tier_name": {
             "anyOf": [
               {
@@ -3746,6 +4337,17 @@
             "title": "Text",
             "description": "Nội dung văn bản"
           },
+          "quick_reply": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FacebookQuickReply"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Quick reply người dùng đã chọn"
+          },
           "attachments": {
             "anyOf": [
               {
@@ -3797,6 +4399,16 @@
                 "type": "null"
               }
             ]
+          },
+          "postback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FacebookPostback"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3821,6 +4433,48 @@
         ],
         "title": "FacebookParticipant",
         "description": "Participant (sender or recipient) identified by Page-Scoped ID (PSID)."
+      },
+      "FacebookPostback": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "Nhãn nút đã bấm"
+          },
+          "payload": {
+            "type": "string",
+            "title": "Payload",
+            "description": "Payload định danh hành động"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payload"
+        ],
+        "title": "FacebookPostback",
+        "description": "Postback event triggered from Get Started, Persistent Menu, or Button Template."
+      },
+      "FacebookQuickReply": {
+        "properties": {
+          "payload": {
+            "type": "string",
+            "title": "Payload",
+            "description": "Payload quick reply"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payload"
+        ],
+        "title": "FacebookQuickReply",
+        "description": "Quick reply payload attached to an inbound Messenger message."
       },
       "FacebookWebhookPayload": {
         "properties": {
@@ -3862,6 +4516,10 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level"
           },
           "status": {
             "type": "string",
@@ -3919,6 +4577,7 @@
           "department_id",
           "code",
           "name",
+          "level",
           "status",
           "lng",
           "lat",
@@ -5499,6 +6158,11 @@
             "type": "string",
             "title": "Tier Name"
           },
+          "badge_color": {
+            "type": "string",
+            "title": "Badge Color",
+            "default": "#111111"
+          },
           "verified_reports": {
             "type": "integer",
             "title": "Verified Reports"
@@ -6177,8 +6841,148 @@
         ],
         "title": "PointLedgerItemOut"
       },
+      "RedemptionUseIn": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "title": "RedemptionUseIn"
+      },
+      "RewardCatalogCreateIn": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 2,
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Description",
+            "default": ""
+          },
+          "partner_name": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "Partner Name",
+            "default": ""
+          },
+          "points_cost": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Points Cost"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "VOUCHER",
+              "GIFT",
+              "CERTIFICATE"
+            ],
+            "title": "Category",
+            "default": "VOUCHER"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "usage_instructions": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Instructions"
+          },
+          "stock_quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock Quantity"
+          },
+          "valid_days": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 0.0,
+            "title": "Valid Days",
+            "default": 60
+          },
+          "is_printable_certificate": {
+            "type": "boolean",
+            "title": "Is Printable Certificate",
+            "default": false
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "points_cost"
+        ],
+        "title": "RewardCatalogCreateIn"
+      },
       "RewardCatalogItemOut": {
         "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
           "code": {
             "type": "string",
             "title": "Code"
@@ -6191,6 +6995,11 @@
             "type": "string",
             "title": "Description"
           },
+          "partner_name": {
+            "type": "string",
+            "title": "Partner Name",
+            "default": ""
+          },
           "points_cost": {
             "type": "integer",
             "title": "Points Cost"
@@ -6199,10 +7008,58 @@
             "type": "string",
             "title": "Category"
           },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "usage_instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Instructions"
+          },
+          "stock_quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock Quantity"
+          },
+          "valid_days": {
+            "type": "integer",
+            "title": "Valid Days",
+            "default": 60
+          },
           "is_printable_certificate": {
             "type": "boolean",
             "title": "Is Printable Certificate",
             "default": false
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "default": 0
           }
         },
         "type": "object",
@@ -6214,6 +7071,161 @@
           "category"
         ],
         "title": "RewardCatalogItemOut"
+      },
+      "RewardCatalogUpdateIn": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "partner_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partner Name"
+          },
+          "points_cost": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points Cost"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "VOUCHER",
+                  "GIFT",
+                  "CERTIFICATE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "usage_instructions": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Instructions"
+          },
+          "stock_quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock Quantity"
+          },
+          "valid_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3650.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Days"
+          },
+          "is_printable_certificate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Printable Certificate"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "sort_order": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
+          }
+        },
+        "type": "object",
+        "title": "RewardCatalogUpdateIn"
       },
       "RewardRedeemIn": {
         "properties": {
@@ -6262,6 +7274,85 @@
             "type": "string",
             "title": "Status"
           },
+          "partner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partner Name"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "usage_instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Instructions"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used At"
+          },
+          "used_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Note"
+          },
+          "citizen_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citizen Name"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -6280,6 +7371,132 @@
           "created_at"
         ],
         "title": "RewardRedemptionOut"
+      },
+      "TierConfigIn": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 2,
+            "title": "Name"
+          },
+          "min_points": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Min Points"
+          },
+          "badge_color": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Badge Color",
+            "default": "#111111"
+          },
+          "perks": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Perks"
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "min_points"
+        ],
+        "title": "TierConfigIn"
+      },
+      "TierConfigOut": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "min_points": {
+            "type": "integer",
+            "title": "Min Points"
+          },
+          "badge_color": {
+            "type": "string",
+            "title": "Badge Color",
+            "default": "#111111"
+          },
+          "perks": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Perks"
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "min_points"
+        ],
+        "title": "TierConfigOut"
+      },
+      "TiersUpdateIn": {
+        "properties": {
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/TierConfigIn"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Tiers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tiers"
+        ],
+        "title": "TiersUpdateIn"
       },
       "TokenOut": {
         "properties": {

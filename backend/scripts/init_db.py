@@ -24,11 +24,20 @@ SCHEMA_ALTER_STATEMENTS: list[str] = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_on_shift BOOLEAN NOT NULL DEFAULT FALSE;",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS shift_started_at TIMESTAMPTZ;",
     "ALTER TABLE categories ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;",
+    "ALTER TABLE reward_redemptions ADD COLUMN IF NOT EXISTS partner_name VARCHAR(255);",
+    "ALTER TABLE reward_redemptions ADD COLUMN IF NOT EXISTS image_url VARCHAR(512);",
+    "ALTER TABLE reward_redemptions ADD COLUMN IF NOT EXISTS usage_instructions TEXT;",
+    "ALTER TABLE reward_redemptions ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;",
+    "ALTER TABLE reward_redemptions ADD COLUMN IF NOT EXISTS used_at TIMESTAMPTZ;",
+    "ALTER TABLE reward_redemptions ADD COLUMN IF NOT EXISTS verified_by_id UUID REFERENCES users(id) ON DELETE SET NULL;",
+    "ALTER TABLE reward_redemptions ADD COLUMN IF NOT EXISTS used_note VARCHAR(255);",
 ]
 
 
 async def apply_schema_migrations(conn) -> None:
-    """Run idempotent ALTER TABLE statements safely on existing databases."""
+    """Create missing tables and run idempotent ALTER TABLE statements safely on existing databases."""
+    if hasattr(conn, "run_sync"):
+        await conn.run_sync(Base.metadata.create_all)
     for stmt in SCHEMA_ALTER_STATEMENTS:
         await conn.execute(text(stmt))
 

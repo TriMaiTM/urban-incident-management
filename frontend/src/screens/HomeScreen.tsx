@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { CheckCircle2, ChevronUp, History, Plus, Search, Siren, Users, Wrench, X } from 'lucide-react'
+import { CheckCircle2, History, Plus, Search, Siren, Users, Wrench, X } from 'lucide-react'
 import { Button, EmptyState, ErrorState, IconChip, Toast, cn, ic, type Level } from '../components/primitives'
 import { CivicSpotLockup } from '../components/BrandLogo'
 import { IncidentListItem, InputField, MapBentoViewport, MetricBentoCard } from '../components/data'
@@ -111,14 +111,14 @@ function FilterBar({
   onToggleHistory: () => void
 }) {
   return (
-    <div className="no-scrollbar flex gap-2 overflow-x-auto md:overflow-visible">
-      <div className="w-[136px] shrink-0 rounded-full shadow-card md:w-[150px]">
+    <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5 md:overflow-visible md:pb-0">
+      <div className="min-w-max shrink-0 rounded-full shadow-card md:w-[150px]">
         <InputField pill kind="select" placeholder="Quận" value={district} options={districts} onChange={onDistrict} />
       </div>
-      <div className="w-[126px] shrink-0 rounded-full shadow-card md:w-[140px]">
+      <div className="min-w-max shrink-0 rounded-full shadow-card md:w-[140px]">
         <InputField pill kind="select" placeholder="Loại" value={kind} options={kinds} onChange={onKind} />
       </div>
-      <div className="w-[146px] shrink-0 rounded-full shadow-card md:w-[160px]">
+      <div className="min-w-max shrink-0 rounded-full shadow-card md:w-[160px]">
         <InputField pill kind="select" placeholder="Tình trạng" value={status} options={statuses} onChange={onStatus} />
       </div>
       <button
@@ -196,7 +196,6 @@ export default function HomeScreen() {
   const [query, setQuery] = useState('')
   const [sel, setSel] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1)
-  const [sheetOpen, setSheetOpen] = useState(false)
   const [serverCounts, setServerCounts] = useState<Record<string, number>>({})
   const [votedMap, setVotedMap] = useState<Record<string, boolean>>({})
   const [votingCode, setVotingCode] = useState<string | null>(null)
@@ -296,10 +295,6 @@ export default function HomeScreen() {
     setStatus('Mọi tình trạng')
     setShowAllHistory(false)
     setResetKey((k) => k + 1)
-  }
-  const choose = (c: string) => {
-    setSel(c)
-    setSheetOpen(false)
   }
 
   const join = async () => {
@@ -485,38 +480,14 @@ export default function HomeScreen() {
         <div className="absolute bottom-6 left-1/2 z-20 -translate-x-1/2">{hero}</div>
       ) : (
         <>
-          <div className={cn('absolute bottom-[calc(210px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 transition duration-300', (sheetOpen || !!selected) && 'pointer-events-none translate-y-4 opacity-0')}>{hero}</div>
-          {!selected && (
-            <div
-              className="fixed inset-x-0 bottom-[calc(76px+env(safe-area-inset-bottom))] z-30 flex flex-col rounded-t-[20px] bg-page shadow-[0_-8px_32px_rgba(0,0,0,0.12)] transition-[height] duration-500 ease-out"
-              style={{ height: sheetOpen ? 'calc(100dvh - 180px - env(safe-area-inset-bottom))' : 122 }}
-            >
-              <button onClick={() => setSheetOpen(!sheetOpen)} aria-label="Mở danh sách" className="flex shrink-0 items-center justify-between px-4 py-2.5">
-                <span className="text-[15px] font-semibold">Sự cố gần đây</span>
-                <span className="flex h-6 items-center gap-2 rounded-full bg-card px-3 text-[12px] font-semibold shadow-card">
-                  {list.length}
-                  <ChevronUp size={14} {...ic} className={cn('transition duration-500', sheetOpen && 'rotate-180')} />
-                </span>
-              </button>
-              <div className="flex flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
-                {loading && [0, 1, 2].map((i) => <IncidentListItem key={i} state="loading" kind="road" title="" address="" time="" level="low" />)}
-                {!loading && failed && <IncidentListItem state="error" kind="road" title="" address="" time="" level="low" />}
-                {!loading && !failed && list.length === 0 && (
-                  <div className="rounded-card bg-card">
-                    <EmptyState icon={Search} text="Không có sự cố" />
-                    <div className="flex justify-center pb-4">
-                      <Button variant="subtle" onClick={clearFilters}>Xóa lọc</Button>
-                    </div>
-                  </div>
-                )}
-                {!loading && !failed && list.map((i) => (
-                  <div key={i.code} role="button" onClick={() => choose(i.code)} className="animate-rise min-w-0">
-                    <IncidentListItem kind={i.kind} imageUrl={i.imageUrl} title={i.title} address={i.address} time={i.time} level={i.level} status={sel === i.code ? 'selected' : 'default'} />
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <div
+            className={cn(
+              'fixed bottom-[calc(88px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 transition duration-300',
+              !!selected && 'pointer-events-none translate-y-4 opacity-0',
+            )}
+          >
+            {hero}
+          </div>
           <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]"><CitizenTabBar /></div>
         </>
       )}

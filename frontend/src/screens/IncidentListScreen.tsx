@@ -248,13 +248,13 @@ export default function IncidentListScreen() {
           />
         </div>
         <div className="no-scrollbar flex w-full min-w-0 gap-2 overflow-x-auto pb-0.5 md:w-auto md:flex-none md:overflow-visible md:pb-0">
-          <div className="w-[138px] shrink-0 rounded-full shadow-card md:w-[150px]">
+          <div className="min-w-max shrink-0 rounded-full shadow-card md:w-[150px]">
             <Dropdown pill placeholder="Quận" value={district} options={districts} onChange={(v) => { setDistrict(v); setSel(undefined) }} />
           </div>
-          <div className="w-[128px] shrink-0 rounded-full shadow-card md:w-[140px]">
+          <div className="min-w-max shrink-0 rounded-full shadow-card md:w-[140px]">
             <Dropdown pill placeholder="Loại" value={kind} options={kinds} onChange={(v) => { setKind(v); setSel(undefined) }} />
           </div>
-          <div className="w-[152px] shrink-0 rounded-full shadow-card md:w-[170px]">
+          <div className="min-w-max shrink-0 rounded-full shadow-card md:w-[170px]">
             <Dropdown pill placeholder="Trạng thái" value={status} options={statuses} onChange={(v) => { setStatus(v); setSel(undefined) }} />
           </div>
         </div>

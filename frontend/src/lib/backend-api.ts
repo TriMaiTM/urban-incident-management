@@ -792,22 +792,77 @@ export interface ApiIntegrationsHealthOut {
   }
 }
 
+export function resolveRewardImageUrl(url: string | null | undefined): string | null {
+  if (!url) return null
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    return url
+  }
+  return `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`
+}
+
 export interface ApiCitizenTierOut {
   code: string
   name: string
   min_points: number
+  badge_color: string
+  perks: string | null
   next_tier_name: string | null
   next_tier_points: number | null
 }
 
+export interface ApiTierConfigOut {
+  id: string | null
+  code: string
+  name: string
+  min_points: number
+  badge_color: string
+  perks: string | null
+  sort_order: number
+}
+
+export interface ApiTierConfigIn {
+  code: string
+  name: string
+  min_points: number
+  badge_color: string
+  perks?: string | null
+  sort_order?: number
+}
+
 export interface ApiRewardCatalogItemOut {
+  id?: string | null
   code: string
   name: string
   description: string
+  partner_name: string
   points_cost: number
-  category: string
+  category: 'VOUCHER' | 'GIFT' | 'CERTIFICATE' | string
+  image_url: string | null
+  usage_instructions: string | null
+  stock_quantity: number | null
+  valid_days: number
   is_printable_certificate: boolean
+  is_active: boolean
+  sort_order: number
 }
+
+export interface ApiRewardCatalogCreateIn {
+  code: string
+  name: string
+  description: string
+  partner_name: string
+  points_cost: number
+  category: 'VOUCHER' | 'GIFT' | 'CERTIFICATE'
+  image_url?: string | null
+  usage_instructions?: string | null
+  stock_quantity?: number | null
+  valid_days: number
+  is_printable_certificate: boolean
+  is_active: boolean
+  sort_order?: number
+}
+
+export type ApiRewardCatalogUpdateIn = Partial<Omit<ApiRewardCatalogCreateIn, 'code'>>
 
 export interface ApiRewardRedemptionOut {
   id: string
@@ -816,7 +871,14 @@ export interface ApiRewardRedemptionOut {
   reward_name: string
   points_cost: number
   voucher_code: string
-  status: string
+  status: 'ISSUED' | 'USED' | 'EXPIRED' | string
+  partner_name: string | null
+  image_url: string | null
+  usage_instructions: string | null
+  expires_at: string | null
+  used_at: string | null
+  used_note: string | null
+  citizen_name: string | null
   created_at: string
 }
 
@@ -850,6 +912,7 @@ export interface ApiLeaderboardEntryOut {
   display_name: string
   tier_code: string
   tier_name: string
+  badge_color: string
   verified_reports: number
   rejected_reports: number
   accuracy_rate: number
@@ -864,6 +927,10 @@ export interface ApiLeaderboardOut {
   total_contributors: number
   items: ApiLeaderboardEntryOut[]
   current_user_entry: ApiLeaderboardEntryOut | null
+}
+
+export async function apiGetRewardTiers(): Promise<ApiTierConfigOut[]> {
+  return requestJson<ApiTierConfigOut[]>('/api/v1/rewards/tiers')
 }
 
 export async function apiGetRewardCatalog(): Promise<ApiRewardCatalogItemOut[]> {
@@ -892,6 +959,114 @@ export async function apiRedeemReward(rewardCode: string): Promise<ApiRewardRede
     method: 'POST',
     body: JSON.stringify({ reward_code: rewardCode }),
   })
+}
+
+export async function apiUseMyVoucher(
+  redemptionId: string,
+  note?: string,
+): Promise<ApiRewardRedemptionOut> {
+  return requestJson<ApiRewardRedemptionOut>(`/api/v1/rewards/redemptions/${redemptionId}/use`, {
+    method: 'POST',
+    body: JSON.stringify({ note: note || undefined }),
+  })
+}
+
+export async function apiAdminListRewardCatalog(): Promise<ApiRewardCatalogItemOut[]> {
+  return requestJson<ApiRewardCatalogItemOut[]>('/api/v1/rewards/admin/catalog')
+}
+
+export async function apiAdminCreateReward(
+  payload: ApiRewardCatalogCreateIn,
+): Promise<ApiRewardCatalogItemOut> {
+  return requestJson<ApiRewardCatalogItemOut>('/api/v1/rewards/admin/catalog', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function apiAdminUpdateReward(
+  itemId: string,
+  payload: ApiRewardCatalogUpdateIn,
+): Promise<ApiRewardCatalogItemOut> {
+  return requestJson<ApiRewardCatalogItemOut>(`/api/v1/rewards/admin/catalog/${itemId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function apiAdminDeleteReward(itemId: string): Promise<void> {
+  const token = getAuthToken()
+  const headers = new Headers()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const res = await fetch(`${API_BASE_URL}/api/v1/rewards/admin/catalog/${itemId}`, {
+    method: 'DELETE',
+    headers,
+  })
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`
+    try {
+      const errBody = (await res.json()) as { detail?: string }
+      if (typeof errBody.detail === 'string') detail = errBody.detail
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(detail)
+  }
+}
+
+export async function apiAdminUploadRewardImage(file: File): Promise<{ image_url: string }> {
+  const form = new FormData()
+  form.append('file', file)
+  return requestJson<{ image_url: string }>('/api/v1/rewards/admin/upload-image', {
+    method: 'POST',
+    body: form,
+  })
+}
+
+export async function apiAdminUpdateRewardTiers(
+  tiers: ApiTierConfigIn[],
+): Promise<ApiTierConfigOut[]> {
+  return requestJson<ApiTierConfigOut[]>('/api/v1/rewards/admin/tiers', {
+    method: 'PUT',
+    body: JSON.stringify({ tiers }),
+  })
+}
+
+export async function apiAdminListRedemptions(params?: {
+  status?: string
+  search?: string
+  limit?: number
+}): Promise<ApiRewardRedemptionOut[]> {
+  const sp = new URLSearchParams()
+  if (params?.status && params.status !== 'ALL') sp.set('status', params.status)
+  if (params?.search) sp.set('search', params.search)
+  if (params?.limit) sp.set('limit', String(params.limit))
+  const qs = sp.toString()
+  return requestJson<ApiRewardRedemptionOut[]>(
+    `/api/v1/rewards/admin/redemptions${qs ? `?${qs}` : ''}`,
+  )
+}
+
+export async function apiAdminLookupRedemption(
+  voucherCode: string,
+): Promise<ApiRewardRedemptionOut> {
+  const sp = new URLSearchParams({ voucher_code: voucherCode.trim().toUpperCase() })
+  return requestJson<ApiRewardRedemptionOut>(
+    `/api/v1/rewards/admin/redemptions/lookup?${sp.toString()}`,
+  )
+}
+
+export async function apiAdminVerifyUseRedemption(
+  redemptionId: string,
+  note?: string,
+): Promise<ApiRewardRedemptionOut> {
+  return requestJson<ApiRewardRedemptionOut>(
+    `/api/v1/rewards/admin/redemptions/${redemptionId}/verify-use`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ note: note || undefined }),
+    },
+  )
 }
 
 export async function apiGetIntegrationsHealth(): Promise<ApiIntegrationsHealthOut> {

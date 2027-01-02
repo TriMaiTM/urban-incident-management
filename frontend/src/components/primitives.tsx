@@ -290,9 +290,9 @@ export function Dropdown({ options, value, placeholder, onChange, pill, disabled
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={toggle}
-        className={cn('flex h-10 w-full items-center justify-between gap-2 bg-surface text-[14px] text-ink transition focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50', pill ? 'rounded-full pr-3 pl-4 font-semibold' : 'rounded-tile px-3', open && 'ring-2 ring-ink', invalid && 'ring-2 ring-urgent', className)}
+        className={cn('flex h-10 w-full items-center justify-between gap-1.5 bg-surface text-[14px] text-ink transition focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50', pill ? 'rounded-full pr-3 pl-4 text-[13px] font-semibold md:text-[14px]' : 'rounded-tile px-3', open && 'ring-2 ring-ink', invalid && 'ring-2 ring-urgent', className)}
       >
-        <span className={cn('truncate', !value && 'text-muted')}>{value || placeholder}</span>
+        <span className={cn(pill ? 'whitespace-nowrap' : 'truncate', !value && 'text-muted')}>{value || placeholder}</span>
         <ChevronDown size={16} {...{ strokeWidth: 1.75 }} className={cn('shrink-0 text-muted transition', open && 'rotate-180')} />
       </button>
       {open && createPortal(
