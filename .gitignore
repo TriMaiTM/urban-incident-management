@@ -134,5 +134,4 @@ desktop.ini
 .docker/
 
 # --- ML Model Weights & Evaluation Outputs ---
-backend/models/*.onnx
 ml/eval_output/
