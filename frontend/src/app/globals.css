@@ -61,12 +61,26 @@
 }
 
 @layer base {
+  html,
+  body {
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     background: var(--color-page);
     color: var(--color-ink);
     font-family: var(--font-sans);
     font-size: 14px;
   }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Global sleek pill scrollbars without end arrows */

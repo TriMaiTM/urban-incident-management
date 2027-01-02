@@ -445,7 +445,7 @@ export interface GoongBentoMapProps {
   state?: DataState
   compact?: boolean
   fill?: boolean
-  controls?: 'top' | 'bottom' | 'bottom-left'
+  controls?: 'top' | 'bottom' | 'bottom-left' | 'middle-right'
   userPin?: { x: number; y: number; lat?: number; lng?: number; level: Level; bad?: boolean; radius?: number; label?: string }
   onPick?: (x: number, y: number, lngLat?: { lng: number; lat: number; district: string | null }) => void
   onZoom?: (dir: -1 | 0 | 1) => void
@@ -1555,7 +1555,13 @@ export default function GoongBentoMap({
         <div
           className={cn(
             'absolute z-10 flex flex-col gap-2',
-            controls === 'top' ? 'top-3 right-3' : controls === 'bottom' ? 'right-3 bottom-3' : 'bottom-3 left-3',
+            controls === 'top'
+              ? 'top-3 right-3'
+              : controls === 'bottom'
+                ? 'right-3 bottom-3'
+                : controls === 'middle-right'
+                  ? 'top-1/2 right-3 -translate-y-1/2'
+                  : 'bottom-3 left-3',
           )}
           onClick={(e) => e.stopPropagation()}
         >
@@ -1564,7 +1570,7 @@ export default function GoongBentoMap({
               key={i}
               type="button"
               onClick={() => handleZoom(([1, -1, 0] as const)[i])}
-              className="flex size-10 items-center justify-center rounded-full bg-card text-ink shadow-card transition hover:-translate-y-0.5"
+              className="flex size-9 items-center justify-center rounded-full bg-card text-ink shadow-card transition hover:-translate-y-0.5 md:size-10"
             >
               <I size={16} {...ic} />
             </button>
@@ -1575,7 +1581,7 @@ export default function GoongBentoMap({
               onClick={toggle3D}
               title="Bật/tắt góc nhìn 3D Goong Map"
               className={cn(
-                'flex size-10 items-center justify-center rounded-full text-[11px] font-bold shadow-card transition hover:-translate-y-0.5',
+                'flex size-9 items-center justify-center rounded-full text-[11px] font-bold shadow-card transition hover:-translate-y-0.5 md:size-10',
                 is3D ? 'bg-ink text-white' : 'bg-card text-ink',
               )}
             >

@@ -169,27 +169,31 @@ export function IncidentListItem({
   const sub = status === 'selected' ? 'text-white/60' : 'text-muted'
   if (layout === 'card')
     return (
-      <div className={cn(frame, 'p-3')}>
-        {thumb('h-24 w-full')}
+      <div className={cn(frame, 'min-w-0 max-w-full overflow-hidden p-2.5 md:p-3')}>
+        {thumb('h-20 w-full md:h-24')}
         <div className="mt-3 flex items-start justify-between gap-2">
-          <div>
-            <p className="text-[14px] font-semibold">{title}</p>
-            <p className={cn('mt-1 text-[12px]', sub)}>{address} · {time}</p>
+          <div className="min-w-0 flex-1">
+            <p className="line-clamp-2 text-[13px] leading-snug font-semibold md:text-[14px]">{title}</p>
+            <p className={cn('mt-1 truncate text-[12px]', sub)}>{address} · {time}</p>
           </div>
-          <StatusPill level={level} />
+          <div className="shrink-0"><StatusPill level={level} /></div>
         </div>
       </div>
     )
   return (
-    <div className={cn(frame, 'flex items-center gap-3 p-3')}>
-      {thumb('size-14 shrink-0')}
-      <div className="min-w-0 flex-1">
+    <div className={cn(frame, 'flex min-w-0 max-w-full items-center gap-2.5 overflow-hidden p-2.5 md:gap-3 md:p-3')}>
+      {thumb('size-12 shrink-0 md:size-14')}
+      <div className="min-w-0 flex-1 overflow-hidden">
         <p className="truncate text-[14px] font-semibold">{title}</p>
-        <p className={cn('mt-1 flex items-center gap-1 truncate text-[12px]', sub)}>
-          <MapPin size={12} {...ic} />{address} · <Clock size={12} {...ic} />{time}
+        <p className={cn('mt-1 flex min-w-0 items-center gap-1 text-[12px]', sub)}>
+          <MapPin size={12} {...ic} className="shrink-0" />
+          <span className="min-w-0 truncate">{address}</span>
+          <span className="shrink-0">·</span>
+          <Clock size={12} {...ic} className="shrink-0" />
+          <span className="shrink-0 whitespace-nowrap">{time}</span>
         </p>
       </div>
-      <StatusPill level={level} />
+      <div className="shrink-0"><StatusPill level={level} /></div>
     </div>
   )
 }
@@ -376,7 +380,7 @@ export function MapBentoViewport({
   compact?: boolean
   fill?: boolean
   detailed?: boolean
-  controls?: 'top' | 'bottom' | 'bottom-left'
+  controls?: 'top' | 'bottom' | 'bottom-left' | 'middle-right'
   userPin?: { x: number; y: number; lat?: number; lng?: number; level: Level; bad?: boolean; radius?: number; label?: string }
   onPick?: (x: number, y: number, lngLat?: { lng: number; lat: number; district: string | null }) => void
 }) {

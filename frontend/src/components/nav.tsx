@@ -231,17 +231,27 @@ function LinkNav({ role, mode }: { role: Role; mode: 'rail' | 'tabbar' }) {
     role === 'dispatcher'
       ? (void version, getTickets().filter((t) => t.status === 'RESOLVED').length)
       : 0
-  if (mode === 'tabbar')
+  if (mode === 'tabbar') {
+    const visibleItems =
+      role === 'citizen' ? items.filter((it) => it.path !== '/report') : items
     return (
-      <nav className="flex w-[390px] max-w-full items-center justify-around rounded-card bg-card p-2 shadow-card">
-        {items.map((it) => (
-          <a key={it.path} href={it.path} className={cn('flex min-w-0 flex-1 flex-col items-center gap-1 rounded-tile px-1 py-2 text-[12px] font-semibold transition', it.match(cur) ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>
-            <it.icon size={20} {...ic} />
-            {it.label}
+      <nav className="flex w-full max-w-[414px] items-center justify-between gap-1 rounded-card bg-card/95 p-1.5 shadow-card ring-1 ring-black/5 backdrop-blur-md">
+        {visibleItems.map((it) => (
+          <a
+            key={it.path}
+            href={it.path}
+            className={cn(
+              'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-tile px-1 py-2 text-[11px] leading-tight font-semibold whitespace-nowrap transition',
+              it.match(cur) ? 'bg-ink text-white' : 'text-muted hover:text-ink',
+            )}
+          >
+            <it.icon size={19} {...ic} />
+            <span className="max-w-full truncate">{it.label}</span>
           </a>
         ))}
       </nav>
     )
+  }
   return (
     <nav className="flex w-16 flex-col items-center gap-2 rounded-card bg-surface p-2">
       <Link

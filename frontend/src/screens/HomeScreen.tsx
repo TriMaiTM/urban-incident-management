@@ -1,8 +1,10 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { CheckCircle2, ChevronUp, History, Plus, Search, Siren, Users, Wrench, X } from 'lucide-react'
 import { Button, EmptyState, ErrorState, IconChip, Toast, cn, ic, type Level } from '../components/primitives'
+import { CivicSpotLockup } from '../components/BrandLogo'
 import { IncidentListItem, InputField, MapBentoViewport, MetricBentoCard } from '../components/data'
 import { CitizenTabBar, TopPillNav } from '../components/nav'
 import {
@@ -109,14 +111,14 @@ function FilterBar({
   onToggleHistory: () => void
 }) {
   return (
-    <div className="flex gap-2 overflow-x-auto md:overflow-visible">
-      <div className="w-[150px] shrink-0 rounded-full shadow-card">
+    <div className="no-scrollbar flex gap-2 overflow-x-auto md:overflow-visible">
+      <div className="w-[136px] shrink-0 rounded-full shadow-card md:w-[150px]">
         <InputField pill kind="select" placeholder="Quận" value={district} options={districts} onChange={onDistrict} />
       </div>
-      <div className="w-[140px] shrink-0 rounded-full shadow-card">
+      <div className="w-[126px] shrink-0 rounded-full shadow-card md:w-[140px]">
         <InputField pill kind="select" placeholder="Loại" value={kind} options={kinds} onChange={onKind} />
       </div>
-      <div className="w-[160px] shrink-0 rounded-full shadow-card">
+      <div className="w-[146px] shrink-0 rounded-full shadow-card md:w-[160px]">
         <InputField pill kind="select" placeholder="Tình trạng" value={status} options={statuses} onChange={onStatus} />
       </div>
       <button
@@ -150,9 +152,9 @@ function PinDetailCard({
   onClose: () => void
 }) {
   return (
-    <section key={item.code} className="animate-rise rounded-card bg-card p-4 shadow-card">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-[16px] font-semibold tabular-nums">{item.code}</h2>
+    <section key={item.code} className="animate-rise rounded-card bg-card p-3 shadow-card md:p-4">
+      <div className="mb-2 flex items-center justify-between gap-2 md:mb-3">
+        <h2 className="text-[15px] font-semibold tabular-nums md:text-[16px]">{item.code}</h2>
         <Button size="sm" variant="subtle" icon={X} onClick={onClose} />
       </div>
       <IncidentListItem
@@ -348,11 +350,33 @@ export default function HomeScreen() {
     />
   )
   const metrics = (
-    <div className="grid grid-cols-3 gap-2 md:w-[640px] md:gap-4">
-      <MetricBentoCard compact dark title="Tiếp nhận (30 ngày)" value={stat.fresh} icon={Plus} chart="bars" series={stat.freshSeries} caption="30 ngày qua" />
-      <MetricBentoCard compact title="Đang xử lý" value={stat.working} icon={Wrench} tone="high" chart="spark" series={stat.workingSeries} caption="30 ngày qua" />
-      <MetricBentoCard compact title="Đã hoàn tất" value={stat.closed} icon={CheckCircle2} tone="done" chart="bars" series={stat.closedSeries} caption="30 ngày qua" />
-    </div>
+    <>
+      <div className="grid grid-cols-3 gap-1.5 md:hidden">
+        <div className="rounded-tile bg-ink px-2.5 py-1.5 text-white shadow-card">
+          <p className="truncate text-[10px] font-medium text-white/75">Tiếp nhận</p>
+          <p className="text-[17px] leading-tight font-bold tabular-nums">{stat.fresh}</p>
+        </div>
+        <div className="rounded-tile bg-card/95 px-2.5 py-1.5 text-ink shadow-card backdrop-blur-sm">
+          <p className="flex items-center gap-1 truncate text-[10px] font-medium text-muted">
+            <span className="size-1.5 shrink-0 rounded-full bg-high" />
+            <span className="truncate">Đang xử lý</span>
+          </p>
+          <p className="text-[17px] leading-tight font-bold tabular-nums">{stat.working}</p>
+        </div>
+        <div className="rounded-tile bg-card/95 px-2.5 py-1.5 text-ink shadow-card backdrop-blur-sm">
+          <p className="flex items-center gap-1 truncate text-[10px] font-medium text-muted">
+            <span className="size-1.5 shrink-0 rounded-full bg-done" />
+            <span className="truncate">Hoàn tất</span>
+          </p>
+          <p className="text-[17px] leading-tight font-bold tabular-nums">{stat.closed}</p>
+        </div>
+      </div>
+      <div className="hidden md:grid md:w-[640px] md:grid-cols-3 md:gap-4">
+        <MetricBentoCard compact dark title="Tiếp nhận (30 ngày)" value={stat.fresh} icon={Plus} chart="bars" series={stat.freshSeries} caption="30 ngày qua" />
+        <MetricBentoCard compact title="Đang xử lý" value={stat.working} icon={Wrench} tone="high" chart="spark" series={stat.workingSeries} caption="30 ngày qua" />
+        <MetricBentoCard compact title="Đã hoàn tất" value={stat.closed} icon={CheckCircle2} tone="done" chart="bars" series={stat.closedSeries} caption="30 ngày qua" />
+      </div>
+    </>
   )
 
   const emptyBlock = !loading && !failed && list.length === 0 && (
@@ -392,7 +416,7 @@ export default function HomeScreen() {
         <MapBentoViewport
           fill
           image="/danang-map.png"
-          controls={desktop ? 'bottom-left' : 'top'}
+          controls={desktop ? 'bottom-left' : 'middle-right'}
           pins={list}
           selectedPin={selectedIdx >= 0 ? selectedIdx : undefined}
           onPinClick={(i) => setSel(list[i].code)}
@@ -403,12 +427,28 @@ export default function HomeScreen() {
       </div>
       <div className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-gradient-to-b from-page/80 to-transparent" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col gap-3 p-4 md:p-6 [&>*]:pointer-events-auto">
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 md:gap-3 md:p-6 [&>*]:pointer-events-auto">
         {desktop && <TopPillNav active={0} />}
-        <div className="flex flex-col gap-2 md:flex-row md:items-start md:gap-3">
-          {search}
-          {filters}
-        </div>
+        {desktop ? (
+          <div className="flex flex-col gap-2 md:flex-row md:items-start md:gap-3">
+            {search}
+            {filters}
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/"
+                aria-label="CivicSpot Đà Nẵng"
+                className="shrink-0 drop-shadow-[0_1px_6px_rgba(255,255,255,0.9)]"
+              >
+                <CivicSpotLockup size="sm" variant="light" />
+              </Link>
+              <div className="min-w-0 flex-1">{search}</div>
+            </div>
+            {filters}
+          </>
+        )}
         {metrics}
       </div>
 
@@ -417,7 +457,14 @@ export default function HomeScreen() {
       {emptyBlock}
 
       {selected && (
-        <div className={cn('absolute z-30', desktop ? 'top-[210px] right-6 w-[380px]' : 'inset-x-4 bottom-[262px]')}>
+        <div
+          className={cn(
+            'absolute z-30',
+            desktop
+              ? 'top-[210px] right-6 w-[380px]'
+              : 'inset-x-3 bottom-[calc(84px+env(safe-area-inset-bottom))]',
+          )}
+        >
           <PinDetailCard
             item={selected}
             supporters={serverCounts[selected.code] ?? selected.supporters}
@@ -438,37 +485,39 @@ export default function HomeScreen() {
         <div className="absolute bottom-6 left-1/2 z-20 -translate-x-1/2">{hero}</div>
       ) : (
         <>
-          <div className={cn('absolute bottom-[262px] left-1/2 z-20 -translate-x-1/2 transition duration-300', (sheetOpen || !!selected) && 'pointer-events-none translate-y-4 opacity-0')}>{hero}</div>
-          <div
-            className="fixed inset-x-0 bottom-[96px] z-30 flex flex-col rounded-t-[20px] bg-page shadow-[0_-8px_32px_rgba(0,0,0,0.12)] transition-[height] duration-500 ease-out"
-            style={{ height: sheetOpen ? 'calc(100dvh - 96px - 120px)' : 150 }}
-          >
-            <button onClick={() => setSheetOpen(!sheetOpen)} aria-label="Mở danh sách" className="flex shrink-0 items-center justify-between px-4 py-3">
-              <span className="text-[16px] font-semibold">Sự cố gần đây</span>
-              <span className="flex h-6 items-center gap-2 rounded-full bg-card px-3 text-[12px] font-semibold shadow-card">
-                {list.length}
-                <ChevronUp size={14} {...ic} className={cn('transition duration-500', sheetOpen && 'rotate-180')} />
-              </span>
-            </button>
-            <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4">
-              {loading && [0, 1, 2].map((i) => <IncidentListItem key={i} state="loading" kind="road" title="" address="" time="" level="low" />)}
-              {!loading && failed && <IncidentListItem state="error" kind="road" title="" address="" time="" level="low" />}
-              {!loading && !failed && list.length === 0 && (
-                <div className="rounded-card bg-card">
-                  <EmptyState icon={Search} text="Không có sự cố" />
-                  <div className="flex justify-center pb-4">
-                    <Button variant="subtle" onClick={clearFilters}>Xóa lọc</Button>
+          <div className={cn('absolute bottom-[calc(210px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 transition duration-300', (sheetOpen || !!selected) && 'pointer-events-none translate-y-4 opacity-0')}>{hero}</div>
+          {!selected && (
+            <div
+              className="fixed inset-x-0 bottom-[calc(76px+env(safe-area-inset-bottom))] z-30 flex flex-col rounded-t-[20px] bg-page shadow-[0_-8px_32px_rgba(0,0,0,0.12)] transition-[height] duration-500 ease-out"
+              style={{ height: sheetOpen ? 'calc(100dvh - 180px - env(safe-area-inset-bottom))' : 122 }}
+            >
+              <button onClick={() => setSheetOpen(!sheetOpen)} aria-label="Mở danh sách" className="flex shrink-0 items-center justify-between px-4 py-2.5">
+                <span className="text-[15px] font-semibold">Sự cố gần đây</span>
+                <span className="flex h-6 items-center gap-2 rounded-full bg-card px-3 text-[12px] font-semibold shadow-card">
+                  {list.length}
+                  <ChevronUp size={14} {...ic} className={cn('transition duration-500', sheetOpen && 'rotate-180')} />
+                </span>
+              </button>
+              <div className="flex flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
+                {loading && [0, 1, 2].map((i) => <IncidentListItem key={i} state="loading" kind="road" title="" address="" time="" level="low" />)}
+                {!loading && failed && <IncidentListItem state="error" kind="road" title="" address="" time="" level="low" />}
+                {!loading && !failed && list.length === 0 && (
+                  <div className="rounded-card bg-card">
+                    <EmptyState icon={Search} text="Không có sự cố" />
+                    <div className="flex justify-center pb-4">
+                      <Button variant="subtle" onClick={clearFilters}>Xóa lọc</Button>
+                    </div>
                   </div>
-                </div>
-              )}
-              {!loading && !failed && list.map((i) => (
-                <div key={i.code} role="button" onClick={() => choose(i.code)} className="animate-rise">
-                  <IncidentListItem kind={i.kind} imageUrl={i.imageUrl} title={i.title} address={i.address} time={i.time} level={i.level} status={sel === i.code ? 'selected' : 'default'} />
-                </div>
-              ))}
+                )}
+                {!loading && !failed && list.map((i) => (
+                  <div key={i.code} role="button" onClick={() => choose(i.code)} className="animate-rise min-w-0">
+                    <IncidentListItem kind={i.kind} imageUrl={i.imageUrl} title={i.title} address={i.address} time={i.time} level={i.level} status={sel === i.code ? 'selected' : 'default'} />
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-          <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center p-4"><CitizenTabBar /></div>
+          )}
+          <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]"><CitizenTabBar /></div>
         </>
       )}
     </div>

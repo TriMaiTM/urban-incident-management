@@ -21,7 +21,7 @@ function ReportCard({ r, delay }: { r: Report; delay: number }) {
       role="button"
       onClick={() => { window.location.href = `/citizen/reports/${r.id}` }}
       style={{ animationDelay: `${delay}ms` }}
-      className="animate-rise cursor-pointer rounded-card bg-card p-2 shadow-card transition hover:-translate-y-1"
+      className="animate-rise min-w-0 max-w-full cursor-pointer overflow-hidden rounded-card bg-card p-2 shadow-card transition hover:-translate-y-1"
     >
       <div className="flex items-center justify-between gap-2 px-3 py-2 text-[12px] text-muted">
         <div className="flex items-center gap-2">
@@ -145,7 +145,7 @@ export default function MyReportsScreen() {
       </div>
     </div>
   ) : (
-    <div className="grid gap-4 md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4">
       {list.map((r, i) => <ReportCard key={r.id + tab} r={r} delay={i * 50} />)}
     </div>
   )
@@ -173,8 +173,8 @@ export default function MyReportsScreen() {
             </Button>
           </div>
         </div>
-        <div className="flex flex-col gap-4">
-          <div className="overflow-x-auto">
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="no-scrollbar overflow-x-auto">
             <PillTab tone="ink" items={TABS} value={tab} onChange={setTab} />
           </div>
           {body}

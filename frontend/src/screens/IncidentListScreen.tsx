@@ -17,7 +17,7 @@ function Card({ i, top }: { i: Incident; top: boolean }) {
         top ? 'bg-ink text-white' : 'bg-card',
       )}
     >
-      <div className="relative h-40 overflow-hidden rounded-tile bg-surface">
+      <div className="relative h-36 overflow-hidden rounded-tile bg-surface md:h-40">
         {i.imageUrl ? (
           <img
             src={i.imageUrl}
@@ -36,11 +36,11 @@ function Card({ i, top }: { i: Incident; top: boolean }) {
           {kindLabel[i.kind]}
         </span>
       </div>
-      <div className="p-3">
+      <div className="p-2.5 md:p-3">
         <p className={cn('text-[12px] font-semibold tabular-nums', top ? 'text-white/60' : 'text-muted')}>
           {i.code}
         </p>
-        <h3 className="mt-0.5 line-clamp-2 text-[16px] leading-snug font-semibold">{i.title}</h3>
+        <h3 className="mt-0.5 line-clamp-2 text-[15px] leading-snug font-semibold md:text-[16px]">{i.title}</h3>
         <p className={cn('mt-2 flex items-center gap-1 truncate text-[12px]', top ? 'text-white/70' : 'text-muted')}>
           <MapPin size={12} {...ic} className="shrink-0" />
           <span className="truncate">{i.address}</span>
@@ -119,6 +119,13 @@ export default function IncidentListScreen() {
       <I size={14} {...ic} />
       {label}
     </button>
+  )
+
+  const viewToggle = (
+    <div className="inline-flex shrink-0 gap-1 rounded-full bg-card p-1 shadow-card">
+      {seg('grid', LayoutGrid, 'Lưới')}
+      {seg('map', MapIcon, 'Bản đồ')}
+    </div>
   )
 
   let body
@@ -223,9 +230,13 @@ export default function IncidentListScreen() {
   }
 
   return (
-    <CitizenShell title="Danh sách sự cố" sub={`${list.length} sự cố quanh bạn`}>
-      <div className="mb-4 flex flex-wrap items-center gap-2 md:gap-3">
-        <div className="w-full rounded-full shadow-card sm:w-[240px]">
+    <CitizenShell
+      title="Danh sách sự cố"
+      sub={`${list.length} sự cố quanh bạn`}
+      right={<div className="md:hidden">{viewToggle}</div>}
+    >
+      <div className="mb-4 flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-3">
+        <div className="w-full rounded-full shadow-card md:w-[240px]">
           <InputField
             kind="search"
             placeholder="Tìm mã phiếu, tiêu đề, địa chỉ"
@@ -236,21 +247,18 @@ export default function IncidentListScreen() {
             }}
           />
         </div>
-        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1 md:flex-none md:overflow-visible md:pb-0">
-          <div className="w-[150px] shrink-0 rounded-full shadow-card">
+        <div className="no-scrollbar flex w-full min-w-0 gap-2 overflow-x-auto pb-0.5 md:w-auto md:flex-none md:overflow-visible md:pb-0">
+          <div className="w-[138px] shrink-0 rounded-full shadow-card md:w-[150px]">
             <Dropdown pill placeholder="Quận" value={district} options={districts} onChange={(v) => { setDistrict(v); setSel(undefined) }} />
           </div>
-          <div className="w-[140px] shrink-0 rounded-full shadow-card">
+          <div className="w-[128px] shrink-0 rounded-full shadow-card md:w-[140px]">
             <Dropdown pill placeholder="Loại" value={kind} options={kinds} onChange={(v) => { setKind(v); setSel(undefined) }} />
           </div>
-          <div className="w-[170px] shrink-0 rounded-full shadow-card">
+          <div className="w-[152px] shrink-0 rounded-full shadow-card md:w-[170px]">
             <Dropdown pill placeholder="Trạng thái" value={status} options={statuses} onChange={(v) => { setStatus(v); setSel(undefined) }} />
           </div>
         </div>
-        <div className="ml-auto inline-flex gap-1 rounded-full bg-card p-1 shadow-card">
-          {seg('grid', LayoutGrid, 'Lưới')}
-          {seg('map', MapIcon, 'Bản đồ')}
-        </div>
+        <div className="ml-auto hidden md:block">{viewToggle}</div>
       </div>
       {body}
     </CitizenShell>

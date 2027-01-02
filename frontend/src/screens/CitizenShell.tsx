@@ -25,13 +25,13 @@ export default function CitizenShell({
       : toast
 
   return (
-    <div className="min-h-screen bg-page pb-28 md:pb-8">
+    <div className="min-h-screen bg-page pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-8">
       {normalized && (
         <div className="fixed top-6 left-1/2 z-50 -translate-x-1/2 animate-rise">
           <Toast kind={normalized.kind} text={normalized.text} />
         </div>
       )}
-      <div className="mx-auto w-full max-w-[1440px] p-4 md:p-8">
+      <div className="mx-auto w-full max-w-[1440px] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-4 md:p-8">
         <div className="hidden md:block"><TopPillNav active={1} /></div>
         <header className="animate-rise mt-2 mb-4 flex items-end justify-between gap-4 md:mt-6 md:mb-6">
           <div className="min-w-0">
@@ -42,7 +42,7 @@ export default function CitizenShell({
         </header>
         {children}
       </div>
-      <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center p-4 md:hidden"><CitizenTabBar /></div>
+      <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden"><CitizenTabBar /></div>
     </div>
   )
 }
