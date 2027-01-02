@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Hệ thống Tiếp nhận & Điều phối Sự cố Đô thị Đà Nẵng",
+  title: "CivicSpot · Tiếp nhận & Điều phối Sự cố Đô thị Đà Nẵng",
   description:
-    "Nền tảng tiếp nhận, phân loại AI DeepSeek và điều phối xử lý sự cố hạ tầng đô thị TP Đà Nẵng",
+    "Nền tảng tiếp nhận, phân loại và điều phối xử lý sự cố hạ tầng đô thị TP Đà Nẵng",
   icons: {
-    icon: "/favicon.png",
+    icon: "/logos/civicspot-icon.svg",
+    shortcut: "/logos/civicspot-icon.svg",
   },
 };
 

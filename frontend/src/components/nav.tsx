@@ -35,6 +35,7 @@ import {
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import Link from 'next/link'
 import { Avatar, Button, IconChip, StatusPill, cn, ic } from './primitives'
+import { CivicSpotIcon, CivicSpotLockup } from './BrandLogo'
 import { AUTH_CHANGE_EVENT, type ApiUserOut, getStoredUser } from '../lib/backend-api'
 import { getTickets, useTicketVersion } from '../data/tickets'
 
@@ -94,7 +95,9 @@ export function TopPillNav(_: { active?: number }) {
   const pill = 'flex items-center rounded-full bg-card p-2 shadow-card'
   return (
     <div className="flex items-center justify-between gap-3">
-      <Link href="/" className={cn(pill, 'gap-2 py-2 pr-5 pl-2 text-[14px] font-bold')}><IconChip icon={MapPin} tone="ink" size={32} />Đà Nẵng</Link>
+      <Link href="/" aria-label="CivicSpot Đà Nẵng" className={cn(pill, 'py-1.5 pr-4 pl-2.5')}>
+        <CivicSpotLockup size="sm" variant="light" />
+      </Link>
       <nav className={cn(pill, 'gap-1')}>
         {citizenItems.filter((t) => t !== profileItem).map((t) => (
           <a key={t.path} href={t.path} className={cn('inline-flex h-10 items-center rounded-full px-4 text-[14px] font-semibold transition', t.match(cur) ? 'bg-ink text-white' : 'text-muted hover:bg-surface hover:text-ink')}>{t.label}</a>
@@ -237,6 +240,15 @@ function LinkNav({ role, mode }: { role: Role; mode: 'rail' | 'tabbar' }) {
     )
   return (
     <nav className="flex w-16 flex-col items-center gap-2 rounded-card bg-surface p-2">
+      <Link
+        href="/"
+        aria-label="CivicSpot Đà Nẵng"
+        title="CivicSpot Đà Nẵng"
+        className="flex size-12 items-center justify-center rounded-tile transition hover:bg-card"
+      >
+        <CivicSpotIcon size={28} variant="light" />
+      </Link>
+      <span className="h-px w-8 bg-black/10" aria-hidden />
       {items.map((it) => {
         const showVerifyDot = it.path === '/dispatcher/verify' && pendingVerifyCount > 0
         return (
